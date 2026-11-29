@@ -10,18 +10,34 @@ import { useTituloPagina } from '../hooks/useTituloPagina'
 import type { SalaEstudio } from '../services/contrato'
 import { obtenerSalaPorId } from '../services/salasService'
 import Alerta from '../components/Alerta'
+import Chat from '../components/chat'
+import {
+  cargarHistorial,
+  confirmarEvento,
+  crearSocketChat,
+  type MensajeChat,
+  type SocketChat,
+} from '../services/chatServices'
+import { useRef } from 'react'
 
-interface EstadoSalaNav {
-  salaRecienCreada?: SalaEstudio
-  esAnfitrion?: boolean
-  aviso?: string
-}
+
+
 
 function obtenerIniciales(nombres: string, apellidos: string): string {
   return `${nombres.trim().charAt(0)}${apellidos.trim().charAt(0)}`.toUpperCase() || 'TU'
 }
 
 function Sala() {
+  // Dentro de Sala():
+const socketRef = useRef<SocketChat | null>(null)
+const [mensajesChat, setMensajesChat] = useState<MensajeChat[]>([])
+const [chatConectado, setChatConectado] = useState(false)
+const [errorChat, setErrorChat] = useState<string | null>(null)
+interface EstadoSalaNav {
+  salaRecienCreada?: SalaEstudio
+  esAnfitrion?: boolean
+  aviso?: string
+}
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { perfil } = useAuth()
@@ -40,9 +56,122 @@ function Sala() {
   const [mensajeInput, setMensajeInput] = useState('')
   const [mensajesLocales, setMensajesLocales] = useState<Array<{ id: string; autor: string; hora: string; texto: string }>>([])
 
+
   const nombreSala = sala?.nombre ?? 'Sala de estudio'
   useTituloPagina(`${nombreSala} · Grupo de estudio`)
+useEffect(() => {
+  if (!perfil || !id || salaEliminada) return
 
+  const controller = new AbortController()
+  let activo = true
+  let socket: SocketChat
+
+  setMensajesChat([])
+  setChatConectado(false)
+  setErrorChat(null)
+
+  try {
+    socket = crearSocketChat()
+  } catch (err) {
+    setErrorChat(
+      err instanceof Error ? err.message : 'No pudimos conectar el chat.',
+    )
+    return
+  }
+
+  socketRef.current = socket
+
+  function incorporar(nuevos: MensajeChat[]) {
+    if (!activo) return
+
+    setMensajesChat((anteriores) => {
+      const porId = new Map(
+        anteriores.map((mensaje) => [mensaje.id, mensaje]),
+      )
+
+      for (const mensaje of nuevos) porId.set(mensaje.id, mensaje)
+      return [...porId.values()]
+    })
+  }
+
+  async function entrar() {
+    setChatConectado(false)
+
+    try {
+      await confirmarEvento(socket, 'room:join', { roomId: id })
+
+      const historial = await cargarHistorial(id, controller.signal)
+      incorporar(historial)
+
+      if (activo && socket.connected) {
+        setChatConectado(true)
+        setErrorChat(null)
+      }
+    } catch (err) {
+      if (activo) {
+        setErrorChat(
+          err instanceof Error ? err.message : 'No pudimos abrir el chat.',
+        )
+      }
+    }
+  }
+
+  function recibir(mensaje: MensajeChat & { roomId: string }) {
+    if (mensaje.roomId === id) incorporar([mensaje])
+  }
+
+  socket.on('connect', entrar)
+  socket.on('message:new', recibir)
+
+  socket.on('connect_error', () => {
+    if (!activo) return
+    setChatConectado(false)
+    setErrorChat('No pudimos conectar el chat. Comprueba tu sesión y la conexión.')
+  })
+
+  socket.on('disconnect', () => {
+    if (!activo) return
+    setChatConectado(false)
+    setErrorChat('Chat desconectado. Intentando reconectar…')
+  })
+
+  socket.connect()
+
+  return () => {
+    activo = false
+    controller.abort()
+    socket.removeAllListeners()
+    socket.disconnect()
+
+    if (socketRef.current === socket) socketRef.current = null
+  }
+}, [id, perfil?.uid, salaEliminada])
+
+async function enviarMensajeReal(texto: string): Promise<void> {
+  const contenido = texto.trim()
+  const socket = socketRef.current
+
+  if (!contenido || contenido.length > 4000) {
+    throw new Error('Escribe un mensaje de entre 1 y 4000 caracteres.')
+  }
+
+  if (!socket?.connected || !chatConectado || salaEliminada) {
+    throw new Error('El chat no está conectado.')
+  }
+
+  const mensaje = await confirmarEvento<MensajeChat>(
+    socket,
+    'message:send',
+    { roomId: id, text: contenido },
+  )
+
+  // La confirmación y message:new pueden llegar para el mismo mensaje.
+  setMensajesChat((anteriores) =>
+    anteriores.some((item) => item.id === mensaje.id)
+      ? anteriores
+      : [...anteriores, mensaje],
+  )
+}
 useEffect(() => {
   if (!salaEliminada) return
 
@@ -182,6 +311,18 @@ useEffect(() => {
     Volverás a Mis salas.
   </div>
 )}
+{errorChat && <Alerta tipo="error">{errorChat}</Alerta>}
+
+<Chat
+  userId={perfil.uid}
+  mensajes={mensajesChat.map((mensaje) => ({
+    id: mensaje.id,
+    autorUid: mensaje.uid ?? '',
+    autor: mensaje.username,
+    texto: mensaje.text,
+  }))}
+  enviarMensaje={enviarMensajeReal}
+/>
           <div className="flex flex-wrap items-center gap-3 text-xs text-texto-suave">
             <span>
               ID: <strong className="font-mono text-texto">{sala.id}</strong>
