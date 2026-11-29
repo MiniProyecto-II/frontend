@@ -14,6 +14,7 @@ import Chat from '../components/chat'
 import {
   conectarSalaChat,
   confirmarEvento,
+  fechaMensaje,
   type MensajeChat,
   type SocketChat,
   type EstadoConexionChat,
@@ -35,6 +36,7 @@ const [estadoConexion, setEstadoConexion] = useState<EstadoConexionChat>('Recone
 const [reintentoChat, setReintentoChat] = useState(0)
 const chatConectado = estadoConexion === 'Conectado'
 const [errorChat, setErrorChat] = useState<string | null>(null)
+const [avisosPresencia, setAvisosPresencia] = useState<Array<{ id: string; texto: string }>>([])
 interface EstadoSalaNav {
   salaRecienCreada?: SalaEstudio
   esAnfitrion?: boolean
@@ -71,6 +73,9 @@ useEffect(() => {
       mensajes: setMensajesChat,
       estado: setEstadoConexion,
       error: setErrorChat,
+      presencia: (texto) => setAvisosPresencia((anteriores) => [
+        ...anteriores, { id: crypto.randomUUID(), texto },
+      ].slice(-20)),
     })
     socketRef.current = conexion.socket
     return () => {
@@ -128,6 +133,7 @@ useEffect(() => {
     setCargando(true)
     setSalaEliminada(null)
     setMensajesChat([])
+    setAvisosPresencia([])
 
     setNoEncontrada(false)
     setError(null)
@@ -368,6 +374,7 @@ useEffect(() => {
 <Chat
   key={id}
   estadoConexion={estadoConexion}
+  avisosPresencia={avisosPresencia}
   reintentarConexion={() => setReintentoChat((valor) => valor + 1)}
   userId={perfil.uid}
   mensajes={mensajesChat.map((mensaje) => ({
@@ -375,6 +382,7 @@ useEffect(() => {
     autorUid: mensaje.uid ?? '',
     autor: mensaje.username,
     texto: mensaje.text,
+    fecha: fechaMensaje(mensaje.createdAt),
   }))}
   enviarMensaje={enviarMensajeReal}
 />

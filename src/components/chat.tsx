@@ -5,6 +5,7 @@ export interface MensajeChat {
   autorUid: string
   autor: string
   texto: string
+  fecha?: string
 }
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
   enviarMensaje: (texto: string) => Promise<void>
   estadoConexion: 'Conectado' | 'Reconectando…' | 'Sin conexión'
   reintentarConexion: () => void
+  avisosPresencia?: Array<{ id: string; texto: string }>
 }
 
 export default function Chat({
@@ -21,11 +23,13 @@ export default function Chat({
   enviarMensaje,
   estadoConexion,
   reintentarConexion,
+  avisosPresencia = [],
 }: Props) {
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const listaRef = useRef<HTMLDivElement>(null)
+  const mensajeRef = useRef<HTMLTextAreaElement>(null)
   const bloqueo = useRef(false)
   const alFinal = useRef(true)
   const vistos = useRef(new Set<string>())
@@ -73,11 +77,28 @@ export default function Chat({
   }
 
   return (
-    <section aria-label="Chat" className="flex flex-col gap-4">
+    <section
+      aria-label="Chat"
+      className="flex flex-col gap-4 [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-acento"
+      onKeyDown={(evento) => {
+        if (evento.key === 'Escape') {
+          evento.preventDefault()
+          setError(null)
+          setHayNuevos(false)
+          mensajeRef.current?.focus({ preventScroll: true })
+        }
+      }}
+    >
+      <div role="log" aria-label="Entradas y salidas de participantes" aria-live="polite" aria-relevant="additions" className="sr-only">
+        {avisosPresencia.map((aviso) => <p key={aviso.id}>{aviso.texto}</p>)}
+      </div>
       <div className="flex items-center justify-between gap-2">
         <p role="status" aria-live="polite" className="text-sm text-texto-suave">{estadoConexion}</p>
         {estadoConexion === 'Sin conexión' && (
-          <button type="button" onClick={reintentarConexion} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-texto">Reconectar</button>
+          <button type="button" onClick={() => {
+            reintentarConexion()
+            mensajeRef.current?.focus({ preventScroll: true })
+          }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-texto">Reconectar</button>
         )}
       </div>
       <div className="relative">
@@ -118,6 +139,11 @@ export default function Chat({
               <p className="text-sm font-bold">
                 {propio ? 'Tú' : mensaje.autor}
               </p>
+              {mensaje.fecha ? (
+                <time dateTime={mensaje.fecha} className="text-xs">
+                  {new Date(mensaje.fecha).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}
+                </time>
+              ) : <span className="text-xs">Hora no disponible</span>}
               <p className="whitespace-pre-wrap break-words">
                 {mensaje.texto}
               </p>
@@ -128,7 +154,10 @@ export default function Chat({
       {hayNuevos && conectado && (
         <button
           type="button"
-          onClick={bajarAlFinal}
+          onClick={() => {
+            bajarAlFinal()
+            listaRef.current?.focus({ preventScroll: true })
+          }}
           className="absolute bottom-3 left-1/2 min-h-11 -translate-x-1/2 rounded-full border border-borde bg-primario px-5 py-2 font-semibold whitespace-nowrap text-texto shadow-lg"
         >
           Mensajes nuevos ↓
@@ -148,6 +177,7 @@ export default function Chat({
 
         <textarea
           id="mensaje-chat"
+          ref={mensajeRef}
           value={texto}
           readOnly={enviando}
           onChange={(evento) => {
@@ -170,7 +200,7 @@ export default function Chat({
         />
 
         <p id="ayuda-chat" className="text-sm text-texto-suave">
-          Enter envía. Shift + Enter añade una línea.
+          Enter envía. Shift + Enter añade una línea. Esc vuelve al campo de mensaje sin borrar el borrador.
         </p>
 
         <p role="status">{enviando ? 'Enviando…' : ''}</p>

@@ -7,6 +7,14 @@ export interface MensajeChat {
   uid: string | null
   username: string
   text: string
+  createdAt?: string | { seconds?: number; _seconds?: number }
+}
+
+export function fechaMensaje(valor: MensajeChat['createdAt']): string | undefined {
+  const segundos = typeof valor === 'object' && valor !== null ? valor.seconds ?? valor._seconds : undefined
+  const fecha = typeof valor === 'string' ? new Date(valor)
+    : typeof segundos === 'number' ? new Date(segundos * 1000) : null
+  return fecha && Number.isFinite(fecha.getTime()) ? fecha.toISOString() : undefined
 }
 
 type Confirmacion<T> =
@@ -44,6 +52,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
   mensajes: (mensajes: MensajeChat[]) => void
   estado: (estado: EstadoConexionChat) => void
   error: (mensaje: string | null) => void
+  presencia?: (mensaje: string) => void
 }) {
   const socket = crearSocketChat()
   let cerrado = false
@@ -55,6 +64,22 @@ export function conectarSalaChat(roomId: string, callbacks: {
   let reintento: ReturnType<typeof setTimeout> | undefined
   let esperaRecuperacion: ReturnType<typeof setTimeout> | undefined
   let falloDetectado = false
+  let presentes: Map<string, string> | null = null
+
+  function presenciaActualizada(datos: { roomId: string; users: Array<{ uid: string; username: string }> }) {
+    if (cerrado || datos?.roomId !== roomId || !Array.isArray(datos.users)) return
+    const actuales = new Map(datos.users.map((usuario) => [usuario.uid, usuario.username]))
+    if (presentes) {
+      const propios = auth?.currentUser?.uid
+      for (const [uid, nombre] of actuales) {
+        if (uid !== propios && !presentes.has(uid)) callbacks.presencia?.(`${nombre} entró a la sala.`)
+      }
+      for (const [uid, nombre] of presentes) {
+        if (uid !== propios && !actuales.has(uid)) callbacks.presencia?.(`${nombre} salió de la sala.`)
+      }
+    }
+    presentes = actuales
+  }
 
   function ocultarHistorial() {
     mensajes = []
@@ -150,6 +175,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     if (!cerrado && mensaje.roomId === roomId) incorporar([mensaje])
   }
   function desconectado() {
+    presentes = null
     version++
     falloDetectado = true
     clearTimeout(esperaRecuperacion)
@@ -191,6 +217,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
 
   socket.on('connect', entrar)
   socket.on('message:new', recibir)
+  socket.on('presence:update', presenciaActualizada)
   socket.on('disconnect', desconectado)
   socket.on('connect_error', errorConexion)
   socket.io.on('reconnect_attempt', reconectando)
