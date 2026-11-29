@@ -22,7 +22,9 @@ export function crearSocketChat() {
 
   return io(url, {
     autoConnect: false,
-    reconnectionAttempts: 5,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 3000,
+    timeout: 10000,
     auth: async (callback) => {
       try {
         const token = await auth?.currentUser?.getIdToken()
@@ -48,6 +50,30 @@ export function conectarSalaChat(roomId: string, callbacks: {
   let version = 0
   let consulta: AbortController | null = null
   let mensajes: MensajeChat[] = []
+  let sincronizando = false
+  let listo = false
+  let reintento: ReturnType<typeof setTimeout> | undefined
+
+  function programarReintento() {
+    if (cerrado || reintento !== undefined) return
+    reintento = setTimeout(() => {
+      reintento = undefined
+      recuperar()
+    }, 3000)
+  }
+
+  function recuperar() {
+    if (cerrado || listo) return
+    if (!navigator.onLine) {
+      callbacks.estado('Sin conexión')
+      programarReintento()
+      return
+    }
+    callbacks.estado('Reconectando…')
+    if (!socket.connected) socket.connect()
+    else if (!sincronizando) void entrar()
+    programarReintento()
+  }
 
   function incorporar(nuevos: MensajeChat[], historial = false) {
     const base = historial ? nuevos : mensajes
@@ -59,6 +85,9 @@ export function conectarSalaChat(roomId: string, callbacks: {
   }
 
   async function entrar() {
+    if (cerrado || sincronizando) return
+    sincronizando = true
+    listo = false
     const intento = ++version
     consulta?.abort()
     const controller = new AbortController()
@@ -70,12 +99,18 @@ export function conectarSalaChat(roomId: string, callbacks: {
       const historial = await cargarHistorial(roomId, controller.signal)
       if (cerrado || intento !== version || !socket.connected) return
       incorporar(historial, true)
+      listo = true
+      clearTimeout(reintento)
+      reintento = undefined
       callbacks.error(null)
       callbacks.estado('Conectado')
     } catch (err) {
       if (cerrado || intento !== version) return
       callbacks.estado('Sin conexión')
       callbacks.error(err instanceof Error ? err.message : 'No pudimos recuperar el chat.')
+      programarReintento()
+    } finally {
+      if (intento === version) sincronizando = false
     }
   }
 
@@ -84,23 +119,31 @@ export function conectarSalaChat(roomId: string, callbacks: {
   }
   function desconectado() {
     version++
+    listo = false
+    sincronizando = false
     consulta?.abort()
     callbacks.estado(navigator.onLine && socket.active ? 'Reconectando…' : 'Sin conexión')
+    programarReintento()
   }
   function errorConexion() {
     callbacks.estado(navigator.onLine && socket.active ? 'Reconectando…' : 'Sin conexión')
     callbacks.error('No pudimos conectar el chat. Comprueba tu sesión y la conexión.')
+    programarReintento()
   }
   function reconectando() { callbacks.estado(navigator.onLine ? 'Reconectando…' : 'Sin conexión') }
-  function sinConexion() { callbacks.estado('Sin conexión') }
+  function sinConexion() {
+    callbacks.estado('Sin conexión')
+    programarReintento()
+  }
   function offline() {
     socket.disconnect()
     sinConexion()
   }
   function online() {
     if (cerrado) return
-    callbacks.estado('Reconectando…')
-    socket.connect()
+    clearTimeout(reintento)
+    reintento = undefined
+    recuperar()
   }
 
   socket.on('connect', entrar)
@@ -118,6 +161,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     socket,
     cerrar() {
       cerrado = true
+      clearTimeout(reintento)
       version++
       consulta?.abort()
       window.removeEventListener('offline', offline)
