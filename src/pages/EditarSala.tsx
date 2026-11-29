@@ -8,8 +8,7 @@ import { useAuth } from '../hooks/useAuth'
 import { useTituloPagina } from '../hooks/useTituloPagina'
 import { ApiError } from '../services/api'
 import type { SalaEstudio } from '../services/contrato'
-const claveSalaSimulada = (uid: string, id: string) =>
-  `salon_estudio_editar_sala_simulada:${uid}:${id}`
+import { actualizarSala, obtenerSalaPorId } from '../services/salasService'
 
 interface ErroresFormulario {
   name?: string
@@ -36,26 +35,25 @@ function EditarSala() {
       setCargandoSala(false)
       return
     }
+    const controller = new AbortController()
+    setCargandoSala(true)
+    setSala(null)
     setErrorCarga(null)
     setGuardadoExitoso(false)
     setErrores({})
-    // Simulación temporal de esta pantalla, independiente de la API de salas.
-    let nombre = 'Sala de estudio'
-    try {
-      nombre = localStorage.getItem(claveSalaSimulada(perfil.uid, id)) || nombre
-    } catch {
-      // Se puede mostrar el formulario aunque el almacenamiento esté bloqueado.
-    }
-    setSala({
-      id,
-      nombre,
-      anfitrionUid: perfil.uid,
-      anfitrionUsername: perfil.username,
-      esAnfitrion: true,
-      participantes: [],
-    })
-    setName(nombre)
-    setCargandoSala(false)
+    obtenerSalaPorId(id, perfil.uid, controller.signal)
+      .then((datos) => {
+        if (controller.signal.aborted) return
+        setSala(datos)
+        setName(datos.nombre)
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setErrorCarga(err instanceof Error ? err.message : 'No pudimos cargar la sala.')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCargandoSala(false)
+      })
+    return () => controller.abort()
   }, [id, perfil?.uid])
 
   const hayErrores = Boolean(errores.name || errores.general)
@@ -93,7 +91,7 @@ function EditarSala() {
         <div className="flex flex-col gap-5 rounded-2xl border border-borde bg-superficie p-6 sm:p-8">
           <h2 className="text-xl font-bold text-texto">Sala actualizada</h2>
 
-          <Alerta tipo="exito">Tus cambios de prueba se guardaron en este navegador.</Alerta>
+          <Alerta tipo="exito">El nombre de la sala se actualizó correctamente.</Alerta>
 
           <Boton to="/salas" variante="primario">
             Continuar
@@ -105,15 +103,15 @@ function EditarSala() {
 
   function validarLocalmente(): ErroresFormulario {
     const nuevos: ErroresFormulario = {}
-    if (name.trim().length < 2) {
-      nuevos.name = 'Escribe al menos 2 caracteres para el nombre de la sala.'
+    if (name.trim().length < 2 || name.trim().length > 60) {
+      nuevos.name = 'Escribe entre 2 y 60 caracteres para el nombre de la sala.'
     }
     return nuevos
   }
 
   async function manejarSubmit(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
-    if (!sala || guardando) return
+    if (!sala || !perfil || guardando || sala.anfitrionUid !== perfil.uid) return
 
     const validacion = validarLocalmente()
     if (Object.keys(validacion).length > 0) {
@@ -125,8 +123,7 @@ function EditarSala() {
     setErrores({})
 
     try {
-      const actualizado = { ...sala, nombre: name.trim() }
-      localStorage.setItem(claveSalaSimulada(sala.anfitrionUid, sala.id), actualizado.nombre)
+      const actualizado = await actualizarSala(sala.id, name, perfil.uid)
       setSala(actualizado)
       setGuardadoExitoso(true)
     } catch (err) {
@@ -137,6 +134,7 @@ function EditarSala() {
           if (err.campos.name) nuevosErrores.name = err.campos.name
           
         }
+        if (err.codigo === 'INVALID_ROOM_NAME') nuevosErrores.name = err.message
         if (Object.keys(nuevosErrores).length === 0) {
           nuevosErrores.general = err.message
         }
@@ -150,9 +148,9 @@ function EditarSala() {
   }
 
   return (
-    <section aria-labelledby="titulo-editar-perfil" className="mx-auto flex w-full max-w-lg flex-col gap-6">
+    <section aria-labelledby="titulo-editar-sala" className="mx-auto flex w-full max-w-lg flex-col gap-6">
       <h1
-        id="titulo-editar-perfil"
+        id="titulo-editar-sala"
         tabIndex={-1}
         className="text-3xl font-bold tracking-tight text-texto outline-none"
       >
@@ -184,9 +182,9 @@ function EditarSala() {
         
         <div className="mt-2 flex flex-col gap-3">
           <Boton type="submit" variante="primario" cargando={guardando}>
-            {hayErrores ? 'Corregir' : 'Guardar cambios'}
+            {guardando ? 'Guardando…' : hayErrores ? 'Corregir' : 'Guardar cambios'}
           </Boton>
-          <Boton to="/SalaEstudio" variante="texto">
+          <Boton to="/salas" variante="texto">
             Cancelar
           </Boton>
         </div>
