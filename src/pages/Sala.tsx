@@ -81,7 +81,7 @@ useEffect(() => {
     setEstadoConexion('Sin conexión')
     setErrorChat(err instanceof Error ? err.message : 'No pudimos conectar el chat.')
   }
-}, [id, perfil?.uid, salaEliminada, reintentoChat])
+}, [id, perfil?.uid, salaEliminada, reintentoChat, conectarSalaChat])
 async function enviarMensajeReal(texto: string): Promise<void> {
   const contenido = texto.trim()
   const socket = socketRef.current

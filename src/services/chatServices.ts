@@ -56,6 +56,11 @@ export function conectarSalaChat(roomId: string, callbacks: {
   let esperaRecuperacion: ReturnType<typeof setTimeout> | undefined
   let falloDetectado = false
 
+  function ocultarHistorial() {
+    mensajes = []
+    callbacks.mensajes([])
+  }
+
   function programarReintento() {
     if (cerrado || reintento !== undefined) return
     reintento = setTimeout(() => {
@@ -67,6 +72,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
   function recuperar() {
     if (cerrado || listo) return
     if (!navigator.onLine) {
+      ocultarHistorial()
       callbacks.estado('Sin conexión')
       programarReintento()
       return
@@ -86,7 +92,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     const porId = new Map(base.map((mensaje) => [mensaje.id, mensaje]))
     for (const mensaje of adicionales) porId.set(mensaje.id, mensaje)
     mensajes = [...porId.values()]
-    callbacks.mensajes(mensajes)
+    if (listo || historial) callbacks.mensajes(mensajes)
   }
 
   async function entrar() {
@@ -105,6 +111,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
       sincronizando = false
       falloDetectado = true
       controller.abort()
+      ocultarHistorial()
       callbacks.estado('Sin conexión')
       callbacks.error('El servidor no responde. Reintentaremos la conexión automáticamente.')
       programarReintento()
@@ -127,6 +134,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     } catch (err) {
       if (cerrado || intento !== version) return
       falloDetectado = true
+      ocultarHistorial()
       callbacks.estado('Sin conexión')
       callbacks.error(err instanceof Error ? err.message : 'No pudimos recuperar el chat.')
       programarReintento()
@@ -148,11 +156,14 @@ export function conectarSalaChat(roomId: string, callbacks: {
     listo = false
     sincronizando = false
     consulta?.abort()
+    ocultarHistorial()
     callbacks.estado('Sin conexión')
     programarReintento()
   }
   function errorConexion() {
     falloDetectado = true
+    listo = false
+    ocultarHistorial()
     callbacks.estado('Sin conexión')
     callbacks.error('No pudimos conectar el chat. Comprueba tu sesión y la conexión.')
     programarReintento()
@@ -162,6 +173,8 @@ export function conectarSalaChat(roomId: string, callbacks: {
   }
   function sinConexion() {
     falloDetectado = true
+    listo = false
+    ocultarHistorial()
     callbacks.estado('Sin conexión')
     programarReintento()
   }

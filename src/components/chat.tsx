@@ -40,12 +40,18 @@ export default function Chat({
   }
 
   useLayoutEffect(() => {
+    if (!conectado) {
+      vistos.current = new Set()
+      alFinal.current = true
+      setHayNuevos(false)
+      return
+    }
     const nuevos = mensajes.some((mensaje) => !vistos.current.has(mensaje.id))
     const primeraCarga = vistos.current.size === 0
     vistos.current = new Set(mensajes.map((mensaje) => mensaje.id))
     if (!mensajes.length || primeraCarga || alFinal.current) bajarAlFinal()
     else if (nuevos) setHayNuevos(true)
-  }, [mensajes])
+  }, [mensajes, conectado])
 
   async function enviar() {
     const contenido = texto.trim()
@@ -90,7 +96,14 @@ export default function Chat({
         }}
         className="flex h-80 flex-col gap-3 overflow-y-auto p-3"
       >
-        {mensajes.map((mensaje) => {
+        {!conectado && (
+          <p role="status" className="m-auto text-center text-sm text-texto-suave">
+            {estadoConexion === 'Sin conexión'
+              ? 'Sin conexión. El historial volverá a cargarse al recuperar la conexión.'
+              : 'Recuperando el historial del chat…'}
+          </p>
+        )}
+        {(conectado ? mensajes : []).map((mensaje) => {
           const propio = mensaje.autorUid === userId
 
           return (
@@ -112,7 +125,7 @@ export default function Chat({
           )
         })}
       </div>
-      {hayNuevos && (
+      {hayNuevos && conectado && (
         <button
           type="button"
           onClick={bajarAlFinal}
