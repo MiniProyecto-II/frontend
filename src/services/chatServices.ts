@@ -69,8 +69,11 @@ export function conectarSalaChat(roomId: string, callbacks: {
       programarReintento()
       return
     }
-    callbacks.estado('Reconectando…')
-    if (!socket.connected) socket.connect()
+    // navigator.onLine puede seguir siendo true aunque el servidor sea inaccesible.
+    if (!socket.connected) {
+      callbacks.estado('Sin conexión')
+      socket.connect()
+    }
     else if (!sincronizando) void entrar()
     programarReintento()
   }
@@ -122,15 +125,17 @@ export function conectarSalaChat(roomId: string, callbacks: {
     listo = false
     sincronizando = false
     consulta?.abort()
-    callbacks.estado(navigator.onLine && socket.active ? 'Reconectando…' : 'Sin conexión')
+    callbacks.estado('Sin conexión')
     programarReintento()
   }
   function errorConexion() {
-    callbacks.estado(navigator.onLine && socket.active ? 'Reconectando…' : 'Sin conexión')
+    callbacks.estado('Sin conexión')
     callbacks.error('No pudimos conectar el chat. Comprueba tu sesión y la conexión.')
     programarReintento()
   }
-  function reconectando() { callbacks.estado(navigator.onLine ? 'Reconectando…' : 'Sin conexión') }
+  function reconectando() {
+    callbacks.estado(socket.connected && navigator.onLine ? 'Reconectando…' : 'Sin conexión')
+  }
   function sinConexion() {
     callbacks.estado('Sin conexión')
     programarReintento()
