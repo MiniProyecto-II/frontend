@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 export interface MensajeChat {
   id: string
@@ -11,27 +11,45 @@ interface Props {
   userId: string
   mensajes: MensajeChat[]
   enviarMensaje: (texto: string) => Promise<void>
+  estadoConexion: 'Conectado' | 'Reconectando…' | 'Sin conexión'
+  reintentarConexion: () => void
 }
 
 export default function Chat({
   userId,
   mensajes,
   enviarMensaje,
+  estadoConexion,
+  reintentarConexion,
 }: Props) {
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const listaRef = useRef<HTMLDivElement>(null)
   const bloqueo = useRef(false)
+  const alFinal = useRef(true)
+  const vistos = useRef(new Set<string>())
+  const [hayNuevos, setHayNuevos] = useState(false)
+  const conectado = estadoConexion === 'Conectado'
 
-  useEffect(() => {
+  function bajarAlFinal() {
     const lista = listaRef.current
     if (lista) lista.scrollTop = lista.scrollHeight
+    alFinal.current = true
+    setHayNuevos(false)
+  }
+
+  useLayoutEffect(() => {
+    const nuevos = mensajes.some((mensaje) => !vistos.current.has(mensaje.id))
+    const primeraCarga = vistos.current.size === 0
+    vistos.current = new Set(mensajes.map((mensaje) => mensaje.id))
+    if (!mensajes.length || primeraCarga || alFinal.current) bajarAlFinal()
+    else if (nuevos) setHayNuevos(true)
   }, [mensajes])
 
   async function enviar() {
     const contenido = texto.trim()
-    if (!contenido || bloqueo.current) return
+    if (!contenido || bloqueo.current || !conectado) return
 
     bloqueo.current = true
     setEnviando(true)
@@ -50,6 +68,13 @@ export default function Chat({
 
   return (
     <section aria-label="Chat" className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-2">
+        <p role="status" aria-live="polite" className="text-sm text-texto-suave">{estadoConexion}</p>
+        {estadoConexion === 'Sin conexión' && (
+          <button type="button" onClick={reintentarConexion} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-texto">Reconectar</button>
+        )}
+      </div>
+      <div className="relative">
       <div
         ref={listaRef}
         role="log"
@@ -57,6 +82,12 @@ export default function Chat({
         aria-live="polite"
         aria-relevant="additions"
         tabIndex={0}
+        onScroll={() => {
+          const lista = listaRef.current
+          if (!lista) return
+          alFinal.current = lista.scrollHeight - lista.scrollTop - lista.clientHeight <= 48
+          if (alFinal.current) setHayNuevos(false)
+        }}
         className="flex h-80 flex-col gap-3 overflow-y-auto p-3"
       >
         {mensajes.map((mensaje) => {
@@ -80,6 +111,17 @@ export default function Chat({
             </article>
           )
         })}
+      </div>
+      {hayNuevos && (
+        <button
+          type="button"
+          onClick={bajarAlFinal}
+          className="absolute bottom-3 left-1/2 min-h-11 -translate-x-1/2 rounded-full border border-borde bg-primario px-5 py-2 font-semibold whitespace-nowrap text-texto shadow-lg"
+        >
+          Mensajes nuevos ↓
+        </button>
+      )}
+      <p className="sr-only" role="status">{hayNuevos ? 'Hay mensajes nuevos. Usa el botón para ir al final.' : ''}</p>
       </div>
 
       <form
@@ -123,7 +165,7 @@ export default function Chat({
 
         <button
           type="submit"
-          disabled={enviando || !texto.trim()}
+          disabled={enviando || !texto.trim() || !conectado}
           className="min-h-12 rounded-lg bg-primario px-4 text-texto disabled:opacity-50"
         >
           Enviar
