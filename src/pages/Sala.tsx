@@ -14,6 +14,8 @@ import Chat from '../components/chat'
 import {
   conectarSalaChat,
   confirmarEvento,
+  fechaMensaje,
+  ordenarMensajes,
   type MensajeChat,
   type SocketChat,
   type EstadoConexionChat,
@@ -30,11 +32,13 @@ function obtenerIniciales(nombres: string, apellidos: string): string {
 function Sala() {
   // Dentro de Sala():
 const socketRef = useRef<SocketChat | null>(null)
+const cargarAnterioresRef = useRef<(() => Promise<void>) | null>(null)
 const [mensajesChat, setMensajesChat] = useState<MensajeChat[]>([])
 const [estadoConexion, setEstadoConexion] = useState<EstadoConexionChat>('Reconectando…')
 const [reintentoChat, setReintentoChat] = useState(0)
 const chatConectado = estadoConexion === 'Conectado'
 const [errorChat, setErrorChat] = useState<string | null>(null)
+const [avisosPresencia, setAvisosPresencia] = useState<Array<{ id: string; texto: string }>>([])
 interface EstadoSalaNav {
   salaRecienCreada?: SalaEstudio
   esAnfitrion?: boolean
@@ -71,11 +75,18 @@ useEffect(() => {
       mensajes: setMensajesChat,
       estado: setEstadoConexion,
       error: setErrorChat,
+      presencia: (texto) => setAvisosPresencia((anteriores) => [
+        ...anteriores, { id: crypto.randomUUID(), texto },
+      ].slice(-20)),
     })
     socketRef.current = conexion.socket
+    cargarAnterioresRef.current = conexion.cargarAnteriores
     return () => {
       conexion.cerrar()
-      if (socketRef.current === conexion.socket) socketRef.current = null
+      if (socketRef.current === conexion.socket) {
+        socketRef.current = null
+        cargarAnterioresRef.current = null
+      }
     }
   } catch (err) {
     setEstadoConexion('Sin conexión')
@@ -104,7 +115,7 @@ async function enviarMensajeReal(texto: string): Promise<void> {
   setMensajesChat((anteriores) =>
     anteriores.some((item) => item.id === mensaje.id)
       ? anteriores
-      : [...anteriores, mensaje],
+      : ordenarMensajes([...anteriores, mensaje]),
   )
 }
 useEffect(() => {
@@ -128,6 +139,7 @@ useEffect(() => {
     setCargando(true)
     setSalaEliminada(null)
     setMensajesChat([])
+    setAvisosPresencia([])
 
     setNoEncontrada(false)
     setError(null)
@@ -359,7 +371,7 @@ useEffect(() => {
         {/* Columna derecha (1/3): Chat de estudio */}
         <aside
           aria-label="Chat de estudio"
-          className={`flex flex-col justify-between gap-4 rounded-2xl border border-borde bg-superficie p-5 ${
+          className={`flex min-w-0 flex-col gap-4 rounded-3xl bg-barra p-5 sm:p-6 ${
             pestanaMovil === 'sala' ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -368,6 +380,12 @@ useEffect(() => {
 <Chat
   key={id}
   estadoConexion={estadoConexion}
+  avisosPresencia={avisosPresencia}
+  cargarAnteriores={async () => {
+    const cargar = cargarAnterioresRef.current
+    if (!cargar) throw new Error('El chat no está conectado. Vuelve a intentarlo al recuperar la conexión.')
+    await cargar()
+  }}
   reintentarConexion={() => setReintentoChat((valor) => valor + 1)}
   userId={perfil.uid}
   mensajes={mensajesChat.map((mensaje) => ({
@@ -375,11 +393,13 @@ useEffect(() => {
     autorUid: mensaje.uid ?? '',
     autor: mensaje.username,
     texto: mensaje.text,
+    fecha: fechaMensaje(mensaje.createdAt),
   }))}
   enviarMensaje={enviarMensajeReal}
 />
         </aside>
       </div>
+      {pestanaMovil === 'chat' && <div className="lg:hidden"><Boton to="/salas" variante="peligro">Salir de la sala</Boton></div>}
     </section>
   )
 }

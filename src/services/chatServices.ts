@@ -7,6 +7,25 @@ export interface MensajeChat {
   uid: string | null
   username: string
   text: string
+  createdAt?: string | { seconds?: number; _seconds?: number; nanoseconds?: number; _nanoseconds?: number }
+}
+
+export function fechaMensaje(valor: MensajeChat['createdAt']): string | undefined {
+  const segundos = typeof valor === 'object' && valor !== null ? valor.seconds ?? valor._seconds : undefined
+  const nanos = typeof valor === 'object' && valor !== null ? valor.nanoseconds ?? valor._nanoseconds ?? 0 : 0
+  const fecha = typeof valor === 'string' ? new Date(valor)
+    : typeof segundos === 'number' ? new Date(segundos * 1000 + nanos / 1e6) : null
+  return fecha && Number.isFinite(fecha.getTime()) ? fecha.toISOString() : undefined
+}
+
+export function ordenarMensajes(mensajes: MensajeChat[]): MensajeChat[] {
+  const unicos = new Map(mensajes.map((mensaje) => [mensaje.id, mensaje]))
+  return [...unicos.values()].sort((a, b) => {
+    const fechaA = fechaMensaje(a.createdAt)
+    const fechaB = fechaMensaje(b.createdAt)
+    return (fechaA ? Date.parse(fechaA) : 0) - (fechaB ? Date.parse(fechaB) : 0)
+      || a.id.localeCompare(b.id)
+  })
 }
 
 type Confirmacion<T> =
@@ -44,6 +63,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
   mensajes: (mensajes: MensajeChat[]) => void
   estado: (estado: EstadoConexionChat) => void
   error: (mensaje: string | null) => void
+  presencia?: (mensaje: string) => void
 }) {
   const socket = crearSocketChat()
   let cerrado = false
@@ -55,6 +75,22 @@ export function conectarSalaChat(roomId: string, callbacks: {
   let reintento: ReturnType<typeof setTimeout> | undefined
   let esperaRecuperacion: ReturnType<typeof setTimeout> | undefined
   let falloDetectado = false
+  let presentes: Map<string, string> | null = null
+
+  function presenciaActualizada(datos: { roomId: string; users: Array<{ uid: string; username: string }> }) {
+    if (cerrado || datos?.roomId !== roomId || !Array.isArray(datos.users)) return
+    const actuales = new Map(datos.users.map((usuario) => [usuario.uid, usuario.username]))
+    if (presentes) {
+      const propios = auth?.currentUser?.uid
+      for (const [uid, nombre] of actuales) {
+        if (uid !== propios && !presentes.has(uid)) callbacks.presencia?.(`${nombre} entró a la sala.`)
+      }
+      for (const [uid, nombre] of presentes) {
+        if (uid !== propios && !actuales.has(uid)) callbacks.presencia?.(`${nombre} salió de la sala.`)
+      }
+    }
+    presentes = actuales
+  }
 
   function ocultarHistorial() {
     mensajes = []
@@ -91,7 +127,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     const adicionales = historial ? mensajes : nuevos
     const porId = new Map(base.map((mensaje) => [mensaje.id, mensaje]))
     for (const mensaje of adicionales) porId.set(mensaje.id, mensaje)
-    mensajes = [...porId.values()]
+    mensajes = ordenarMensajes([...porId.values()])
     if (listo || historial) callbacks.mensajes(mensajes)
   }
 
@@ -150,6 +186,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     if (!cerrado && mensaje.roomId === roomId) incorporar([mensaje])
   }
   function desconectado() {
+    presentes = null
     version++
     falloDetectado = true
     clearTimeout(esperaRecuperacion)
@@ -191,6 +228,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
 
   socket.on('connect', entrar)
   socket.on('message:new', recibir)
+  socket.on('presence:update', presenciaActualizada)
   socket.on('disconnect', desconectado)
   socket.on('connect_error', errorConexion)
   socket.io.on('reconnect_attempt', reconectando)
@@ -202,6 +240,13 @@ export function conectarSalaChat(roomId: string, callbacks: {
 
   return {
     socket,
+    async cargarAnteriores() {
+      if (!listo || !socket.connected) throw new Error('Espera a recuperar la conexión para cargar mensajes anteriores.')
+      const intento = version
+      const historial = await cargarHistorial(roomId)
+      if (cerrado || intento !== version || !listo) throw new Error('Se interrumpió la conexión. Vuelve a intentarlo.')
+      incorporar(historial, true)
+    },
     cerrar() {
       cerrado = true
       clearTimeout(reintento)
@@ -262,5 +307,8 @@ export async function cargarHistorial(
     throw new Error('El historial recibido no tiene el formato esperado.')
   }
 
-  return datos as MensajeChat[]
+  if (datos.some((item) => !item || typeof item.id !== 'string' || typeof item.text !== 'string' || typeof item.username !== 'string')) {
+    throw new Error('El historial contiene mensajes con formato incorrecto. Inténtalo de nuevo.')
+  }
+  return ordenarMensajes(datos as MensajeChat[])
 }
