@@ -33,7 +33,7 @@ function normalizarSala(raw: unknown, uidUsuario: string): SalaEstudio {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   const id = String(r.id ?? r.roomId ?? '')
   const nombre = String(r.name ?? r.nombre ?? 'Sala sin nombre')
-  const anfitrionUid = String(r.ownerUid ?? r.anfitrionUid ?? uidUsuario)
+  const anfitrionUid = String(r.ownerUid ?? r.anfitrionUid ?? '')
   const anfitrionUsername = String(r.ownerUsername ?? r.anfitrionUsername ?? 'anfitrion')
   const participantesRaw = Array.isArray(r.participantes) ? r.participantes : []
 
@@ -163,6 +163,26 @@ export async function obtenerSalaPorId(
       ? (respuesta as Record<string, unknown>).data
       : respuesta
 
+  return normalizarSala(data, uidUsuario)
+}
+
+/** Actualiza el nombre de una sala (PATCH /api/v1/rooms/{roomId}). */
+export async function actualizarSala(
+  roomId: string,
+  nombre: string,
+  uidUsuario: string,
+): Promise<SalaEstudio> {
+  const name = nombre.trim()
+  if (name.length < 2 || name.length > 60) {
+    throw new ApiError('El nombre debe tener entre 2 y 60 caracteres.', 400, 'INVALID_ROOM_NAME')
+  }
+  const respuesta = await peticion(`${RUTA_SALAS}/${encodeURIComponent(roomId)}`, {
+    metodo: 'PATCH',
+    autenticada: true,
+    cuerpo: { name },
+  })
+  const data = typeof respuesta === 'object' && respuesta !== null && 'data' in respuesta
+    ? (respuesta as Record<string, unknown>).data : respuesta
   return normalizarSala(data, uidUsuario)
 }
 

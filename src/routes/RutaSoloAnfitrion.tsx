@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, Outlet, useParams } from 'react-router-dom'
 import Alerta from '../components/Alerta'
+import Boton from '../components/Boton'
 import EstadoCargando from '../components/EstadoCargando'
 import { useAuth } from '../hooks/useAuth'
 import type { SalaEstudio } from '../services/contrato'
@@ -55,13 +56,14 @@ export default function RutaSoloAnfitrion() {
 
   if (!uid) return <Navigate to="/ingreso" replace />
 
-  if (cargando) return <EstadoCargando />
+  if (cargando || (sala && sala.id !== id)) return <EstadoCargando />
 
   if (error || !sala) {
     return (
-      <Alerta tipo="error">
-        {error ?? 'Sala no encontrada.'}
-      </Alerta>
+      <div className="flex flex-col gap-4">
+        <Alerta tipo="error">{error ?? 'Sala no encontrada.'}</Alerta>
+        <Boton to="/salas">Volver a Mis salas</Boton>
+      </div>
     )
   }
 
@@ -70,7 +72,7 @@ export default function RutaSoloAnfitrion() {
       <Navigate
         to={`/salas/${encodeURIComponent(id)}`}
         replace
-        state={{ aviso: 'Solo el anfitrión puede editar esta sala.' }}
+        state={{ aviso: 'Solo el anfitrión puede editar o eliminar esta sala.' }}
       />
     )
   }

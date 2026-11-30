@@ -43,31 +43,6 @@ function Sala() {
   const nombreSala = sala?.nombre ?? 'Sala de estudio'
   useTituloPagina(`${nombreSala} · Grupo de estudio`)
 
-  useEffect(() => {
-  if (!sala) return
-
-  function manejarSalaEliminada(datos: {
-    roomId: string
-    roomName?: string
-  }) {
-    if (datos.roomId !== id) return
-
-    setSalaEliminada(datos.roomName || sala!.nombre)
-    setMensajesLocales([])
-    setMensajeInput('')
-  }
-
-  // Simulación frontend hasta disponer de la conexión Socket.IO.
-  function manejarEvento(evento: Event) {
-    const datos = (evento as CustomEvent<{ roomId: string; roomName?: string }>).detail
-    if (datos && typeof datos.roomId === 'string') manejarSalaEliminada(datos)
-  }
-  window.addEventListener('room-deleted', manejarEvento)
-
-  return () => {
-    window.removeEventListener('room-deleted', manejarEvento)
-  }
-}, [id, sala])
 useEffect(() => {
   if (!salaEliminada) return
 
@@ -84,9 +59,12 @@ useEffect(() => {
 }, [salaEliminada, navigate])
 
   useEffect(() => {
-    if (estadoNav.salaRecienCreada || !perfil || !id) return
+    if (!perfil || !id) return
     const controller = new AbortController()
     setCargando(true)
+    setSalaEliminada(null)
+    setMensajesLocales([])
+    setMensajeInput('')
     setNoEncontrada(false)
     setError(null)
 
@@ -100,12 +78,7 @@ useEffect(() => {
       .catch((err) => {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'No pudimos cargar la sala.')
-           setNoEncontrada(err instanceof ApiError && err.status === 404)
-  setError(
-    err instanceof Error
-      ? err.message
-      : 'No pudimos cargar la sala.',
-  )
+          setNoEncontrada(err instanceof ApiError && err.status === 404)
           setCargando(false)
           
         }
@@ -113,7 +86,34 @@ useEffect(() => {
     
 
     return () => controller.abort()
-  }, [estadoNav.salaRecienCreada, id, perfil])
+  }, [id, perfil?.uid])
+
+  // La API actual no publica room-deleted. Comprobamos cambios sin simular avisos remotos.
+  useEffect(() => {
+    if (!perfil || !id || !sala || sala.id !== id || cargando || salaEliminada) return
+    const controller = new AbortController()
+    let consultando = false
+    const timer = window.setInterval(async () => {
+      if (consultando) return
+      consultando = true
+      try {
+        const actual = await obtenerSalaPorId(id, perfil.uid, controller.signal)
+        if (!controller.signal.aborted) setSala(actual)
+      } catch (err) {
+        if (!controller.signal.aborted && err instanceof ApiError && err.status === 404) {
+          setSalaEliminada(sala.nombre)
+          setMensajesLocales([])
+          setMensajeInput('')
+        }
+      } finally {
+        consultando = false
+      }
+    }, 5000)
+    return () => {
+      window.clearInterval(timer)
+      controller.abort()
+    }
+  }, [id, perfil?.uid, sala?.id, sala?.nombre, cargando, salaEliminada])
 
   async function copiarId() {
     if (!sala) return
@@ -128,6 +128,7 @@ useEffect(() => {
 
   function enviarMensajeLocal(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (salaEliminada) return
     const texto = mensajeInput.trim()
     if (!texto) return
     const ahora = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
@@ -157,7 +158,7 @@ useEffect(() => {
     return <EstadoError detalle={error ?? 'No encontramos esta sala.'} onReintentar={() => navigate('/salas')} />
   }
 
-  const esAnfitrion = estadoNav.esAnfitrion ?? sala.esAnfitrion
+  const esAnfitrion = perfil.uid === sala.anfitrionUid
   const inicialesUsuario = obtenerIniciales(perfil.firstName, perfil.lastName)
   const otrosParticipantes = sala.participantes.filter((p) => p.uid !== perfil.uid)
   const totalParticipantes = 1 + otrosParticipantes.length
@@ -202,6 +203,13 @@ useEffect(() => {
           {totalParticipantes === 1 ? '1 participante' : `${totalParticipantes} participantes`}
         </p>
       </header>
+
+      {esAnfitrion && !salaEliminada && (
+        <div className="flex flex-wrap gap-3">
+          <Boton to={`/salas/${encodeURIComponent(id)}/editar`} variante="secundario" ancho="auto">Editar sala</Boton>
+          <Boton to={`/salas/${encodeURIComponent(id)}/eliminar`} variante="peligro" ancho="auto">Eliminar sala</Boton>
+        </div>
+      )}
 
       {/* Selector de pestañas solo en móvil (Sala / Chat) */}
       <div role="tablist" aria-label="Vistas de la sala" className="grid grid-cols-2 gap-2 lg:hidden">
@@ -331,13 +339,14 @@ useEffect(() => {
               id="mensaje-sala"
               type="text"
               value={mensajeInput}
+              disabled={Boolean(salaEliminada)}
               onChange={(e) => setMensajeInput(e.target.value)}
               placeholder="Escribe a tu grupo..."
               className="min-h-11 rounded-lg border border-borde bg-fondo px-3 text-sm text-texto placeholder:text-texto-suave focus:border-acento focus:outline-none"
             />
             <button
               type="submit"
-              disabled={!mensajeInput.trim()}
+              disabled={!mensajeInput.trim() || Boolean(salaEliminada)}
               className="min-h-11 cursor-pointer rounded-lg bg-acento px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-acento/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Enviar mensaje

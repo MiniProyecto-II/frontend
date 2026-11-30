@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import Alerta from '../components/Alerta'
 import AvatarIniciales from '../components/AvatarIniciales'
 import Boton from '../components/Boton'
 import EstadoCargando from '../components/EstadoCargando'
@@ -7,7 +9,7 @@ import { useTituloPagina } from '../hooks/useTituloPagina'
 import type { SalaEstudio } from '../services/contrato'
 import { listarMisSalas } from '../services/salasService'
 
-function MisSalas() {
+function ContenidoMisSalas() {
   const { perfil } = useAuth()
 
   const [salas, setSalas] = useState<SalaEstudio[]>([])
@@ -261,4 +263,13 @@ function MisSalas() {
   )
 }
 
-export default MisSalas
+export default function MisSalas() {
+  const { state } = useLocation()
+  const aviso = typeof state?.aviso === 'string' ? state.aviso : null
+  return (
+    <>
+      {aviso && <div className="mb-6"><Alerta tipo="aviso">{aviso}</Alerta></div>}
+      <ContenidoMisSalas />
+    </>
+  )
+}

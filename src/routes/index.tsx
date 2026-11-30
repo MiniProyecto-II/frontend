@@ -69,7 +69,11 @@ export const router = createBrowserRouter([
     { index: true, element: <EditarSala /> },
   ],
 },
-          { path: '/salas/:id/eliminar', element: <EliminarSala /> },
+          {
+            path: '/salas/:id/eliminar',
+            element: <RutaSoloAnfitrion />,
+            children: [{ index: true, element: <EliminarSala /> }],
+          },
           { path: '/perfil', element: <Perfil /> },
           { path: '/perfil/editar', element: <EditarPerfil /> },
           { path: '/perfil/eliminar', element: <EliminarCuenta /> },
