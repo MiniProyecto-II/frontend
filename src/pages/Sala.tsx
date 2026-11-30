@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import AvatarIniciales from '../components/AvatarIniciales'
 import EstadoCargando from '../components/EstadoCargando'
@@ -10,18 +10,36 @@ import { useTituloPagina } from '../hooks/useTituloPagina'
 import type { SalaEstudio } from '../services/contrato'
 import { obtenerSalaPorId } from '../services/salasService'
 import Alerta from '../components/Alerta'
+import Chat from '../components/chat'
+import {
+  conectarSalaChat,
+  confirmarEvento,
+  type MensajeChat,
+  type SocketChat,
+  type EstadoConexionChat,
+} from '../services/chatServices'
+import { useRef } from 'react'
 
-interface EstadoSalaNav {
-  salaRecienCreada?: SalaEstudio
-  esAnfitrion?: boolean
-  aviso?: string
-}
+
+
 
 function obtenerIniciales(nombres: string, apellidos: string): string {
   return `${nombres.trim().charAt(0)}${apellidos.trim().charAt(0)}`.toUpperCase() || 'TU'
 }
 
 function Sala() {
+  // Dentro de Sala():
+const socketRef = useRef<SocketChat | null>(null)
+const [mensajesChat, setMensajesChat] = useState<MensajeChat[]>([])
+const [estadoConexion, setEstadoConexion] = useState<EstadoConexionChat>('Reconectando…')
+const [reintentoChat, setReintentoChat] = useState(0)
+const chatConectado = estadoConexion === 'Conectado'
+const [errorChat, setErrorChat] = useState<string | null>(null)
+interface EstadoSalaNav {
+  salaRecienCreada?: SalaEstudio
+  esAnfitrion?: boolean
+  aviso?: string
+}
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { perfil } = useAuth()
@@ -37,12 +55,58 @@ function Sala() {
   // Estados locales de los controles multimedia
   const [microfonoActivo, setMicrofonoActivo] = useState(false)
   const [camaraActiva, setCamaraActiva] = useState(false)
-  const [mensajeInput, setMensajeInput] = useState('')
-  const [mensajesLocales, setMensajesLocales] = useState<Array<{ id: string; autor: string; hora: string; texto: string }>>([])
+
+
 
   const nombreSala = sala?.nombre ?? 'Sala de estudio'
   useTituloPagina(`${nombreSala} · Grupo de estudio`)
+useEffect(() => {
+  if (!perfil || !id || salaEliminada) {
+    setEstadoConexion('Sin conexión')
+    return
+  }
+  setErrorChat(null)
+  try {
+    const conexion = conectarSalaChat(id, {
+      mensajes: setMensajesChat,
+      estado: setEstadoConexion,
+      error: setErrorChat,
+    })
+    socketRef.current = conexion.socket
+    return () => {
+      conexion.cerrar()
+      if (socketRef.current === conexion.socket) socketRef.current = null
+    }
+  } catch (err) {
+    setEstadoConexion('Sin conexión')
+    setErrorChat(err instanceof Error ? err.message : 'No pudimos conectar el chat.')
+  }
+}, [id, perfil?.uid, salaEliminada, reintentoChat, conectarSalaChat])
+async function enviarMensajeReal(texto: string): Promise<void> {
+  const contenido = texto.trim()
+  const socket = socketRef.current
 
+  if (!contenido || contenido.length > 4000) {
+    throw new Error('Escribe un mensaje de entre 1 y 4000 caracteres.')
+  }
+
+  if (!socket?.connected || !chatConectado || salaEliminada) {
+    throw new Error('El chat no está conectado.')
+  }
+
+  const mensaje = await confirmarEvento<MensajeChat>(
+    socket,
+    'message:send',
+    { roomId: id, text: contenido },
+  )
+
+  // La confirmación y message:new pueden llegar para el mismo mensaje.
+  setMensajesChat((anteriores) =>
+    anteriores.some((item) => item.id === mensaje.id)
+      ? anteriores
+      : [...anteriores, mensaje],
+  )
+}
 useEffect(() => {
   if (!salaEliminada) return
 
@@ -63,8 +127,8 @@ useEffect(() => {
     const controller = new AbortController()
     setCargando(true)
     setSalaEliminada(null)
-    setMensajesLocales([])
-    setMensajeInput('')
+    setMensajesChat([])
+
     setNoEncontrada(false)
     setError(null)
 
@@ -80,10 +144,10 @@ useEffect(() => {
           setError(err instanceof Error ? err.message : 'No pudimos cargar la sala.')
           setNoEncontrada(err instanceof ApiError && err.status === 404)
           setCargando(false)
-          
+
         }
       })
-    
+
 
     return () => controller.abort()
   }, [id, perfil?.uid])
@@ -102,8 +166,8 @@ useEffect(() => {
       } catch (err) {
         if (!controller.signal.aborted && err instanceof ApiError && err.status === 404) {
           setSalaEliminada(sala.nombre)
-          setMensajesLocales([])
-          setMensajeInput('')
+          setMensajesChat([])
+
         }
       } finally {
         consultando = false
@@ -124,16 +188,6 @@ useEffect(() => {
     } catch {
       // ignorar si el navegador bloquea el portapapeles
     }
-  }
-
-  function enviarMensajeLocal(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    if (salaEliminada) return
-    const texto = mensajeInput.trim()
-    if (!texto) return
-    const ahora = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
-    setMensajesLocales((prev) => [...prev, { id: String(Date.now()), autor: 'Tú', hora: ahora, texto }])
-    setMensajeInput('')
   }
 
   if (cargando) return <EstadoCargando />
@@ -164,7 +218,7 @@ useEffect(() => {
   const totalParticipantes = 1 + otrosParticipantes.length
 
   return (
-    
+
     <section aria-labelledby="titulo-sala-activa" className="mx-auto flex w-full max-w-6xl flex-col gap-5">
       {/* Cabecera superior con nombre, ID copiable y estado */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-borde pb-4">
@@ -182,6 +236,7 @@ useEffect(() => {
     Volverás a Mis salas.
   </div>
 )}
+
           <div className="flex flex-wrap items-center gap-3 text-xs text-texto-suave">
             <span>
               ID: <strong className="font-mono text-texto">{sala.id}</strong>
@@ -308,50 +363,21 @@ useEffect(() => {
             pestanaMovil === 'sala' ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          <div className="flex flex-col gap-3">
-            <h2 className="border-b border-borde pb-3 text-lg font-bold text-texto">
-              <span className="text-texto-suave"># </span>chat de estudio
-            </h2>
+{errorChat && <Alerta tipo="error">{errorChat}</Alerta>}
 
-            <div className="flex min-h-48 flex-col gap-3 overflow-y-auto py-2">
-              {mensajesLocales.length === 0 ? (
-                <p className="text-xs text-texto-suave">
-                  Aún no hay mensajes en esta sesión. Escribe para saludar a tu grupo.
-                </p>
-              ) : (
-                mensajesLocales.map((m) => (
-                  <div key={m.id} className="flex flex-col gap-0.5 text-sm">
-                    <span className="text-xs font-semibold text-exito">
-                      {m.autor} · {m.hora}
-                    </span>
-                    <p className="text-texto">{m.texto}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          <form onSubmit={enviarMensajeLocal} className="flex flex-col gap-2 border-t border-borde pt-3">
-            <label htmlFor="mensaje-sala" className="text-xs font-semibold tracking-wider text-texto-suave uppercase">
-              Mensaje
-            </label>
-            <input
-              id="mensaje-sala"
-              type="text"
-              value={mensajeInput}
-              disabled={Boolean(salaEliminada)}
-              onChange={(e) => setMensajeInput(e.target.value)}
-              placeholder="Escribe a tu grupo..."
-              className="min-h-11 rounded-lg border border-borde bg-fondo px-3 text-sm text-texto placeholder:text-texto-suave focus:border-acento focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!mensajeInput.trim() || Boolean(salaEliminada)}
-              className="min-h-11 cursor-pointer rounded-lg bg-acento px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-acento/90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Enviar mensaje
-            </button>
-          </form>
+<Chat
+  key={id}
+  estadoConexion={estadoConexion}
+  reintentarConexion={() => setReintentoChat((valor) => valor + 1)}
+  userId={perfil.uid}
+  mensajes={mensajesChat.map((mensaje) => ({
+    id: mensaje.id,
+    autorUid: mensaje.uid ?? '',
+    autor: mensaje.username,
+    texto: mensaje.text,
+  }))}
+  enviarMensaje={enviarMensajeReal}
+/>
         </aside>
       </div>
     </section>
