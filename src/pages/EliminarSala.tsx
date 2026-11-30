@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import Alerta from '../components/Alerta'
 import Boton from '../components/Boton'
 import EstadoCargando from '../components/EstadoCargando'
@@ -9,18 +9,12 @@ import { useTituloPagina } from '../hooks/useTituloPagina'
 import type { SalaEstudio } from '../services/contrato'
 import { eliminarSalaEstudio, obtenerSalaPorId } from '../services/salasService'
 
-interface EstadoUbicacion {
-  sala?: SalaEstudio
-}
-
 function EliminarSala() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { perfil } = useAuth()
-  const estadoNav = (useLocation().state ?? {}) as EstadoUbicacion
-
-  const [sala, setSala] = useState<SalaEstudio | null>(estadoNav.sala ?? null)
-  const [cargando, setCargando] = useState(!estadoNav.sala)
+  const [sala, setSala] = useState<SalaEstudio | null>(null)
+  const [cargando, setCargando] = useState(true)
   const [errorCarga, setErrorCarga] = useState<string | null>(null)
   const [eliminando, setEliminando] = useState(false)
   const [eliminada, setEliminada] = useState(false)
@@ -29,7 +23,7 @@ function EliminarSala() {
   useTituloPagina(eliminada ? 'La sala fue eliminada' : 'Eliminar sala')
 
   useEffect(() => {
-    if (estadoNav.sala || !perfil || !id) return
+    if (!perfil || !id) return
     const controller = new AbortController()
     setCargando(true)
     setErrorCarga(null)
@@ -49,7 +43,7 @@ function EliminarSala() {
       })
 
     return () => controller.abort()
-  }, [estadoNav.sala, id, perfil])
+  }, [id, perfil])
 
   // Tecla Escape cancela y vuelve a Mis salas
   useEffect(() => {
@@ -64,7 +58,7 @@ function EliminarSala() {
   }, [eliminando, eliminada, navigate])
 
   async function confirmarEliminacion() {
-    if (!perfil || !id || eliminando) return
+    if (!perfil || !sala || !id || eliminando || sala.anfitrionUid !== perfil.uid) return
     setEliminando(true)
     setErrorEliminar(null)
     try {
@@ -87,7 +81,7 @@ function EliminarSala() {
           La sala fue eliminada
         </h1>
 
-        <Alerta tipo="aviso">El anfitrión eliminó esta sala. Todos los participantes han vuelto a Mis salas.</Alerta>
+        <Alerta tipo="exito">La sala y su historial se eliminaron correctamente.</Alerta>
 
         <Boton to="/salas" variante="primario">
           Volver a Mis salas
@@ -116,8 +110,7 @@ function EliminarSala() {
       </h1>
 
       <div
-        role="alertdialog"
-        aria-modal="true"
+        role="region"
         aria-labelledby="subtitulo-confirmar-sala"
         aria-describedby="descripcion-eliminar-sala"
         className="flex flex-col gap-5 rounded-2xl border border-borde bg-superficie p-6 sm:p-8"
@@ -140,7 +133,7 @@ function EliminarSala() {
         {errorEliminar && <Alerta tipo="error">{errorEliminar}</Alerta>}
 
         <div className="mt-1 flex flex-col gap-3">
-          <Boton to="/salas" variante="secundario">
+          <Boton onClick={() => navigate('/salas')} disabled={eliminando} variante="secundario">
             Cancelar
           </Boton>
 

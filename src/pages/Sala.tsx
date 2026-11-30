@@ -4,14 +4,17 @@ import AvatarIniciales from '../components/AvatarIniciales'
 import EstadoCargando from '../components/EstadoCargando'
 import EstadoError from '../components/EstadoError'
 import Boton from '../components/Boton'
+import {ApiError} from '../services/api'
 import { useAuth } from '../hooks/useAuth'
 import { useTituloPagina } from '../hooks/useTituloPagina'
 import type { SalaEstudio } from '../services/contrato'
 import { obtenerSalaPorId } from '../services/salasService'
+import Alerta from '../components/Alerta'
 
 interface EstadoSalaNav {
   salaRecienCreada?: SalaEstudio
   esAnfitrion?: boolean
+  aviso?: string
 }
 
 function obtenerIniciales(nombres: string, apellidos: string): string {
@@ -22,8 +25,9 @@ function Sala() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { perfil } = useAuth()
+  const [noEncontrada, setNoEncontrada] = useState(false)
   const estadoNav = (useLocation().state ?? {}) as EstadoSalaNav
-
+  const [salaEliminada, setSalaEliminada] = useState<string | null>(null)
   const [sala, setSala] = useState<SalaEstudio | null>(estadoNav.salaRecienCreada ?? null)
   const [cargando, setCargando] = useState(!estadoNav.salaRecienCreada)
   const [error, setError] = useState<string | null>(null)
@@ -39,10 +43,29 @@ function Sala() {
   const nombreSala = sala?.nombre ?? 'Sala de estudio'
   useTituloPagina(`${nombreSala} · Grupo de estudio`)
 
+useEffect(() => {
+  if (!salaEliminada) return
+
+  const temporizador = window.setTimeout(() => {
+    navigate('/salas', {
+      replace: true,
+      state: {
+        aviso: `El anfitrión eliminó la sala «${salaEliminada}».`,
+      },
+    })
+  }, 3000)
+
+  return () => window.clearTimeout(temporizador)
+}, [salaEliminada, navigate])
+
   useEffect(() => {
-    if (estadoNav.salaRecienCreada || !perfil || !id) return
+    if (!perfil || !id) return
     const controller = new AbortController()
     setCargando(true)
+    setSalaEliminada(null)
+    setMensajesLocales([])
+    setMensajeInput('')
+    setNoEncontrada(false)
     setError(null)
 
     obtenerSalaPorId(id, perfil.uid, controller.signal)
@@ -55,12 +78,42 @@ function Sala() {
       .catch((err) => {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'No pudimos cargar la sala.')
+          setNoEncontrada(err instanceof ApiError && err.status === 404)
           setCargando(false)
+          
         }
       })
+    
 
     return () => controller.abort()
-  }, [estadoNav.salaRecienCreada, id, perfil])
+  }, [id, perfil?.uid])
+
+  // La API actual no publica room-deleted. Comprobamos cambios sin simular avisos remotos.
+  useEffect(() => {
+    if (!perfil || !id || !sala || sala.id !== id || cargando || salaEliminada) return
+    const controller = new AbortController()
+    let consultando = false
+    const timer = window.setInterval(async () => {
+      if (consultando) return
+      consultando = true
+      try {
+        const actual = await obtenerSalaPorId(id, perfil.uid, controller.signal)
+        if (!controller.signal.aborted) setSala(actual)
+      } catch (err) {
+        if (!controller.signal.aborted && err instanceof ApiError && err.status === 404) {
+          setSalaEliminada(sala.nombre)
+          setMensajesLocales([])
+          setMensajeInput('')
+        }
+      } finally {
+        consultando = false
+      }
+    }, 5000)
+    return () => {
+      window.clearInterval(timer)
+      controller.abort()
+    }
+  }, [id, perfil?.uid, sala?.id, sala?.nombre, cargando, salaEliminada])
 
   async function copiarId() {
     if (!sala) return
@@ -75,6 +128,7 @@ function Sala() {
 
   function enviarMensajeLocal(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (salaEliminada) return
     const texto = mensajeInput.trim()
     if (!texto) return
     const ahora = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
@@ -83,17 +137,34 @@ function Sala() {
   }
 
   if (cargando) return <EstadoCargando />
+  if (noEncontrada) {
+  return (
+    <section className="mx-auto flex max-w-lg flex-col gap-6">
+      <h1 className="text-3xl font-bold text-texto">
+        Sala no encontrada
+      </h1>
+
+      <Alerta tipo="error">
+        Esta sala no existe o fue eliminada.
+        Comprueba el enlace con el anfitrión.
+      </Alerta>
+
+      <Boton to="/salas">Volver a Mis salas</Boton>
+    </section>
+  )
+}
 
   if (error || !sala || !perfil) {
     return <EstadoError detalle={error ?? 'No encontramos esta sala.'} onReintentar={() => navigate('/salas')} />
   }
 
-  const esAnfitrion = estadoNav.esAnfitrion ?? sala.esAnfitrion
+  const esAnfitrion = perfil.uid === sala.anfitrionUid
   const inicialesUsuario = obtenerIniciales(perfil.firstName, perfil.lastName)
   const otrosParticipantes = sala.participantes.filter((p) => p.uid !== perfil.uid)
   const totalParticipantes = 1 + otrosParticipantes.length
 
   return (
+    
     <section aria-labelledby="titulo-sala-activa" className="mx-auto flex w-full max-w-6xl flex-col gap-5">
       {/* Cabecera superior con nombre, ID copiable y estado */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-borde pb-4">
@@ -102,6 +173,15 @@ function Sala() {
             <span className="text-texto-suave"># </span>
             {sala.nombre} · Grupo de estudio
           </h1>
+          {estadoNav.aviso && (
+  <Alerta tipo="error">{estadoNav.aviso}</Alerta>
+)}
+{salaEliminada && (
+  <div role="alert" aria-atomic="true">
+    El anfitrión eliminó la sala «{salaEliminada}».
+    Volverás a Mis salas.
+  </div>
+)}
           <div className="flex flex-wrap items-center gap-3 text-xs text-texto-suave">
             <span>
               ID: <strong className="font-mono text-texto">{sala.id}</strong>
@@ -123,6 +203,13 @@ function Sala() {
           {totalParticipantes === 1 ? '1 participante' : `${totalParticipantes} participantes`}
         </p>
       </header>
+
+      {esAnfitrion && !salaEliminada && (
+        <div className="flex flex-wrap gap-3">
+          <Boton to={`/salas/${encodeURIComponent(id)}/editar`} variante="secundario" ancho="auto">Editar sala</Boton>
+          <Boton to={`/salas/${encodeURIComponent(id)}/eliminar`} variante="peligro" ancho="auto">Eliminar sala</Boton>
+        </div>
+      )}
 
       {/* Selector de pestañas solo en móvil (Sala / Chat) */}
       <div role="tablist" aria-label="Vistas de la sala" className="grid grid-cols-2 gap-2 lg:hidden">
@@ -252,13 +339,14 @@ function Sala() {
               id="mensaje-sala"
               type="text"
               value={mensajeInput}
+              disabled={Boolean(salaEliminada)}
               onChange={(e) => setMensajeInput(e.target.value)}
               placeholder="Escribe a tu grupo..."
               className="min-h-11 rounded-lg border border-borde bg-fondo px-3 text-sm text-texto placeholder:text-texto-suave focus:border-acento focus:outline-none"
             />
             <button
               type="submit"
-              disabled={!mensajeInput.trim()}
+              disabled={!mensajeInput.trim() || Boolean(salaEliminada)}
               className="min-h-11 cursor-pointer rounded-lg bg-acento px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-acento/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Enviar mensaje
