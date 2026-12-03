@@ -64,6 +64,11 @@ export function conectarSalaChat(roomId: string, callbacks: {
   estado: (estado: EstadoConexionChat) => void
   error: (mensaje: string | null) => void
   presencia?: (mensaje: string) => void
+  /**
+   * Avisa con el socket.id cuando el servidor confirma la entrada a la sala, y con null
+   * cuando el socket se desconecta. Lo usa la videollamada (TS-03) para unirse a la malla.
+   */
+  unido?: (socketId: string | null) => void
 }) {
   const socket = crearSocketChat()
   let cerrado = false
@@ -155,6 +160,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     try {
       await confirmarEvento(socket, 'room:join', { roomId })
       if (cerrado || intento !== version || !socket.connected) return
+      if (socket.id) callbacks.unido?.(socket.id)
       // Solo mostrar recuperación tras recibir una confirmación real del servidor.
       callbacks.estado('Reconectando…')
       callbacks.error(null)
@@ -186,6 +192,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
     if (!cerrado && mensaje.roomId === roomId) incorporar([mensaje])
   }
   function desconectado() {
+    callbacks.unido?.(null)
     presentes = null
     version++
     falloDetectado = true
