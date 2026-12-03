@@ -33,14 +33,19 @@ interface Props {
   tipo: Tipo
   children: ReactNode
   id?: string
+  /**
+   * false: se muestra pero no se anuncia (sin role), p. ej. si el mismo mensaje ya lo anunció
+   * un diálogo. Por defecto true.
+   */
+  anunciar?: boolean
 }
 
 /** Mensaje de estado: los errores se anuncian de inmediato (alert); avisos y confirmaciones, con calma (status). */
-function Alerta({ tipo, children, id }: Props) {
+function Alerta({ tipo, children, id, anunciar = true }: Props) {
   return (
     <div
       id={id}
-      role={tipo === 'error' ? 'alert' : 'status'}
+      role={anunciar ? (tipo === 'error' ? 'alert' : 'status') : undefined}
       className={`flex animate-aparecer items-start gap-3 rounded-lg border px-4 py-3 text-sm motion-reduce:animate-none ${estilos[tipo]}`}
     >
       <svg

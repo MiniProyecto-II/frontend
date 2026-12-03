@@ -9,6 +9,8 @@ import { useTituloPagina } from '../hooks/useTituloPagina'
 import type { SalaEstudio } from '../services/contrato'
 import { obtenerSalaPorId } from '../services/salasService'
 import Alerta from '../components/Alerta'
+import DialogoPermisoMedios, { type DialogoMedios, type MedioPermiso } from '../components/DialogoPermisoMedios'
+import type { EstadoPermiso } from '../hooks/useMediosLocales'
 import Chat from '../components/chat'
 import {
   conectarSalaChat,
@@ -116,8 +118,68 @@ const { medios, llamada, salir, aviso: avisoLlamada } = useVideollamada({
 const microfonoActivo = medios.medios.audio
 const camaraActiva = medios.medios.video
 const pantallaActiva = medios.medios.screen
-const erroresMedios = [medios.errores.audio, medios.errores.camara, medios.errores.pantalla]
-  .filter((mensaje): mensaje is string => !!mensaje)
+
+// Permisos de micrófono y cámara (US-12 · FE-06): diálogo previo y diálogo de error del prototipo.
+const [dialogoMedios, setDialogoMedios] = useState<DialogoMedios | null>(null)
+// Último error de cada medio ya explicado en un diálogo: se deja visible pero sin volver a anunciarlo.
+const [errorEnDialogo, setErrorEnDialogo] = useState<Partial<Record<MedioPermiso, EstadoPermiso>>>({})
+// Micrófono o cámara bloqueados (por la Permissions API o por el rechazo de getUserMedia).
+const bloqueados = (['audio', 'camara'] as const).filter((ranura) => medios.permisos[ranura] === 'denegado')
+// El banner solo se anuncia si algún bloqueo no lo explicó ya el diálogo de error.
+const anunciarBloqueo = bloqueados.some((ranura) => errorEnDialogo[ranura] !== 'denegado')
+const textoBloqueo = bloqueados.length === 2
+  ? 'Permisos bloqueados. Puedes usar el chat. Habilita cámara o micrófono desde los permisos del navegador.'
+  : bloqueados[0] === 'audio'
+    ? 'Permiso de micrófono bloqueado. Puedes usar el chat. Habilítalo desde los permisos del navegador.'
+    : 'Permiso de cámara bloqueado. Puedes usar el chat. Habilítala desde los permisos del navegador.'
+
+const erroresMedios = (['audio', 'camara', 'pantalla'] as const).flatMap((ranura) => {
+  const mensaje = medios.errores[ranura]
+  // El bloqueo se explica en el banner de permisos bloqueados.
+  if (!mensaje || (ranura !== 'pantalla' && medios.permisos[ranura] === 'denegado')) return []
+  const yaExplicado = ranura !== 'pantalla' && errorEnDialogo[ranura] === medios.permisos[ranura]
+  return [{ ranura, mensaje, yaExplicado }]
+})
+
+/** Pide (o apaga/silencia) el medio. Si la petición falla, abre el diálogo de error. */
+async function activarMedio(medio: MedioPermiso) {
+  const permiso = medio === 'audio' ? await medios.alternarMicrofono() : await medios.alternarCamara()
+  if (!permiso) return // Apagar, silenciar, petición en curso o anulada al salir.
+  if (permiso === 'concedido') {
+    setErrorEnDialogo((anteriores) => ({ ...anteriores, [medio]: undefined }))
+    return
+  }
+  setErrorEnDialogo((anteriores) => ({ ...anteriores, [medio]: permiso }))
+  setDialogoMedios({ tipo: 'error', medio, permiso })
+}
+
+/**
+ * Botón de micrófono o cámara. El diálogo previo «Permitir…» solo aparece si de verdad se va a
+ * preguntar al navegador: no al apagar o silenciar, ni si ya está concedido, ni si se sabe que está
+ * bloqueado o no es compatible (ahí se muestra directamente el error).
+ */
+function alPulsarMedio(medio: MedioPermiso) {
+  const permiso = medios.permisos[medio]
+  const yaTienePista = medio === 'audio' ? !!medios.pistas.audio : !!medios.pistas.camara
+  const sinPreguntar = permiso === 'concedido' || permiso === 'denegado' || permiso === 'no-soportado' || permiso === 'pidiendo'
+  if (yaTienePista || sinPreguntar) {
+    void activarMedio(medio)
+    return
+  }
+  setDialogoMedios({ tipo: 'previo', medio })
+}
+
+function pedirDesdeDialogo() {
+  if (!dialogoMedios) return
+  const { medio } = dialogoMedios
+  setDialogoMedios(null)
+  void activarMedio(medio)
+}
+
+// Si la sala se elimina con un diálogo abierto, se cierra.
+useEffect(() => {
+  if (salaEliminada) setDialogoMedios(null)
+}, [salaEliminada])
 
 // Cuadrícula (US-09): solo presentes; sala.participantes aporta avatar e iniciales.
 const participantes = useMemo(() => {
@@ -325,6 +387,9 @@ useEffect(() => {
         </div>
       )}
 
+      {/* Permisos bloqueados (US-12 · FE-06): fuera de las pestañas, visible en Sala y en Chat. */}
+      {bloqueados.length > 0 && <Alerta tipo="aviso" anunciar={anunciarBloqueo}>{textoBloqueo}</Alerta>}
+
       {/* Entradas y salidas: fuera de las pestañas para que se vean y se anuncien en ambas. */}
       <AvisosPresencia avisos={avisosPresencia} />
 
@@ -368,16 +433,17 @@ useEffect(() => {
                 ?? llamada.mensaje
                 ?? (llamada.estado === 'uniendo' ? 'Entrando a la videollamada…' : '')}
             </p>
-            {erroresMedios.map((mensaje) => (
-              <Alerta key={mensaje} tipo="error">{mensaje}</Alerta>
-            ))}
+            {erroresMedios.map(({ ranura, mensaje, yaExplicado }) => (yaExplicado
+              // Ya se anunció en el diálogo de error: se recuerda como texto, sin role="alert".
+              ? <p key={ranura} className="rounded-lg border border-error/60 bg-error-tenue px-4 py-3 text-sm text-error">{mensaje}</p>
+              : <Alerta key={ranura} tipo="error">{mensaje}</Alerta>))}
           </section>
 
           {/* Barra inferior de controles */}
           <div className="flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-borde bg-superficie p-3">
             <button
               type="button"
-              onClick={() => void medios.alternarMicrofono()}
+              onClick={() => alPulsarMedio('audio')}
               aria-pressed={microfonoActivo}
               aria-busy={medios.permisos.audio === 'pidiendo' || undefined}
               className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
@@ -387,7 +453,7 @@ useEffect(() => {
 
             <button
               type="button"
-              onClick={() => void medios.alternarCamara()}
+              onClick={() => alPulsarMedio('camara')}
               aria-pressed={camaraActiva}
               aria-busy={medios.permisos.camara === 'pidiendo' || undefined}
               className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
@@ -432,6 +498,7 @@ useEffect(() => {
   }}
   reintentarConexion={() => setReintentoChat((valor) => valor + 1)}
   userId={perfil.uid}
+  sinPermisosMedios={bloqueados.length > 0}
   mensajes={mensajesChat.map((mensaje) => ({
     id: mensaje.id,
     autorUid: mensaje.uid ?? '',
@@ -444,6 +511,14 @@ useEffect(() => {
         </aside>
       </div>
       {pestanaMovil === 'chat' && <div className="lg:hidden"><Boton variante="peligro" onClick={salirDeLaSala}>Salir de la sala</Boton></div>}
+
+      {/* Fuera de las pestañas: un <dialog> dentro de un panel con display:none no se mostraría. */}
+      <DialogoPermisoMedios
+        dialogo={dialogoMedios}
+        onPermitir={pedirDesdeDialogo}
+        onReintentar={pedirDesdeDialogo}
+        onCerrar={() => setDialogoMedios(null)}
+      />
     </section>
   )
 }

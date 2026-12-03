@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PistasLocales, Ranura } from '../services/mallaWebRTC'
+import { RANURAS, type PistasLocales, type Ranura } from '../services/mallaWebRTC'
 import type { EstadoMedios } from '../services/webrtcSenal'
 
 /**
@@ -12,6 +12,10 @@ import type { EstadoMedios } from '../services/webrtcSenal'
  * - Si el usuario deja de compartir desde el botón del navegador, o se desconecta un dispositivo,
  *   la pista termina ("ended") y el estado se actualiza solo.
  * - Al desmontar, o con detenerTodo(), se detienen todas las pistas.
+ * - Salir con un permiso pendiente (US-12 · FE-07): detenerTodo() abre una nueva «generación».
+ *   Si getUserMedia se resuelve después, la pista se detiene en el acto y nunca se usa
+ *   (la luz de la cámara se apaga), aunque el componente siga montado (sala eliminada,
+ *   reconexión fallida). Tras detenerTodo() se puede volver a pedir sin esperar a esa respuesta.
  */
 
 export type EstadoPermiso =
@@ -36,9 +40,14 @@ export interface ResultadoMediosLocales {
   flujoPantalla: MediaStream | null
   /** true si el navegador permite compartir pantalla (no lo permiten la mayoría de los celulares). */
   puedeCompartirPantalla: boolean
-  alternarMicrofono: () => Promise<void>
-  alternarCamara: () => Promise<void>
-  alternarPantalla: () => Promise<void>
+  /**
+   * Las tres devuelven el resultado de pedir el medio (p. ej. 'concedido', 'denegado', 'en-uso')
+   * o null si no se pidió nada: apagar, silenciar, petición ya en curso o anulada al salir.
+   * Sirve para mostrar el diálogo de error solo cuando el usuario activó el medio (US-12).
+   */
+  alternarMicrofono: () => Promise<EstadoPermiso | null>
+  alternarCamara: () => Promise<EstadoPermiso | null>
+  alternarPantalla: () => Promise<EstadoPermiso | null>
   detenerTodo: () => void
 }
 
@@ -109,9 +118,20 @@ export function useMediosLocales(): ResultadoMediosLocales {
     pantalla: null,
   })
 
+  // Copias del último estado, para los avisos de la Permissions API (que llegan fuera de React).
+  const permisosRef = useRef(permisos)
+  const erroresRef = useRef(errores)
+  useEffect(() => {
+    permisosRef.current = permisos
+    erroresRef.current = errores
+  })
+
   // Copia síncrona para limpiar al desmontar y evitar dobles peticiones.
   const pistasRef = useRef<PistasLocales>({ audio: null, camara: null, pantalla: null })
-  const pidiendoRef = useRef<Record<Ranura, boolean>>({ audio: false, camara: false, pantalla: false })
+  // Generación de la petición pendiente de cada medio (null = ninguna).
+  const pidiendoRef = useRef<Record<Ranura, number | null>>({ audio: null, camara: null, pantalla: null })
+  // Se incrementa en detenerTodo(): las peticiones de generaciones anteriores quedan anuladas.
+  const generacionRef = useRef(0)
   const montadoRef = useRef(false)
 
   const fijarPermiso = useCallback((ranura: Ranura, permiso: EstadoPermiso, mensaje: string | null = null) => {
@@ -144,17 +164,25 @@ export function useMediosLocales(): ResultadoMediosLocales {
     setPistas(pistasRef.current)
   }, [fijarPermiso, quitarPista])
 
-  /** Pide una pista nueva. Devuelve null si falló (el error ya queda en el estado). */
-  const pedir = useCallback(async (ranura: Ranura): Promise<MediaStreamTrack | null> => {
-    if (pidiendoRef.current[ranura]) return null
+  /**
+   * Pide una pista nueva. pista es null si falló (el error ya queda en el estado);
+   * permiso es el resultado, o null si no se pidió (ya en curso) o quedó anulada.
+   */
+  const pedir = useCallback(async (ranura: Ranura): Promise<{ pista: MediaStreamTrack | null; permiso: EstadoPermiso | null }> => {
+    if (pidiendoRef.current[ranura] === generacionRef.current) return { pista: null, permiso: null }
     const esPantalla = ranura === 'pantalla'
     if (esPantalla ? !soportaPantalla() : !hayMediaDevices()) {
       fijarPermiso(ranura, 'no-soportado', esPantalla
         ? 'Este navegador no permite compartir pantalla.'
         : `Este navegador no permite usar ${NOMBRE[ranura]}. Abre la página con https en un navegador actualizado.`)
-      return null
+      return { pista: null, permiso: 'no-soportado' }
     }
-    pidiendoRef.current[ranura] = true
+    const generacion = generacionRef.current
+    pidiendoRef.current[ranura] = generacion
+    // Anulada (se salió mientras el navegador preguntaba) o el componente ya no existe.
+    const anulada = () => !montadoRef.current || generacion !== generacionRef.current
+    // Una petición anulada solo actualiza el estado si no empezó otra más nueva del mismo medio.
+    const sinPeticionNueva = () => montadoRef.current && pidiendoRef.current[ranura] === generacion
     fijarPermiso(ranura, 'pidiendo')
     try {
       const flujo = esPantalla
@@ -163,20 +191,32 @@ export function useMediosLocales(): ResultadoMediosLocales {
           ranura === 'audio' ? { audio: RESTRICCIONES_AUDIO } : { video: RESTRICCIONES_CAMARA },
         )
       const [pista] = ranura === 'audio' ? flujo.getAudioTracks() : flujo.getVideoTracks()
-      // Si llegaron pistas de más, o el componente ya no existe, se detienen.
-      for (const sobrante of flujo.getTracks()) if (sobrante !== pista || !montadoRef.current) sobrante.stop()
-      if (!montadoRef.current || !pista) return null
+      // Si llegaron pistas de más, o la petición quedó anulada, se detienen todas.
+      const descartar = anulada()
+      for (const sobrante of flujo.getTracks()) if (sobrante !== pista || descartar) sobrante.stop()
+      if (descartar) {
+        // El permiso sí se concedió, pero la pista no se usa.
+        if (sinPeticionNueva()) fijarPermiso(ranura, 'concedido')
+        return { pista: null, permiso: null }
+      }
+      if (!pista) {
+        fijarPermiso(ranura, 'error', `No pudimos activar ${NOMBRE[ranura]}. Inténtalo de nuevo.`)
+        return { pista: null, permiso: 'error' }
+      }
       if ('contentHint' in pista) pista.contentHint = ranura === 'audio' ? 'speech' : esPantalla ? 'detail' : 'motion'
       fijarPermiso(ranura, 'concedido')
-      return pista
+      return { pista, permiso: 'concedido' }
     } catch (error) {
-      if (montadoRef.current) {
-        const { permiso, mensaje } = interpretarError(ranura, error)
-        fijarPermiso(ranura, permiso, mensaje)
+      if (anulada()) {
+        // Ya se salió: no se muestra un error de algo que el usuario dejó atrás.
+        if (sinPeticionNueva()) fijarPermiso(ranura, 'sin-pedir')
+        return { pista: null, permiso: null }
       }
-      return null
+      const { permiso, mensaje } = interpretarError(ranura, error)
+      fijarPermiso(ranura, permiso, mensaje)
+      return { pista: null, permiso }
     } finally {
-      pidiendoRef.current[ranura] = false
+      if (pidiendoRef.current[ranura] === generacion) pidiendoRef.current[ranura] = null
     }
   }, [fijarPermiso])
 
@@ -186,37 +226,52 @@ export function useMediosLocales(): ResultadoMediosLocales {
       // Ya hay micrófono: silenciar / activar sin volver a pedir permiso.
       actual.enabled = !actual.enabled
       setMicActivo(actual.enabled)
-      return
+      return null
     }
-    const pista = await pedir('audio')
-    if (!pista) return
-    pista.enabled = true
-    ponerPista('audio', pista)
-    setMicActivo(true)
+    const { pista, permiso } = await pedir('audio')
+    if (pista) {
+      pista.enabled = true
+      ponerPista('audio', pista)
+      setMicActivo(true)
+    }
+    return permiso
   }, [pedir, ponerPista])
 
   const alternarCamara = useCallback(async () => {
     if (pistasRef.current.camara) {
       quitarPista('camara')
-      return
+      return null
     }
-    const pista = await pedir('camara')
+    const { pista, permiso } = await pedir('camara')
     if (pista) ponerPista('camara', pista)
+    return permiso
   }, [pedir, ponerPista, quitarPista])
 
   const alternarPantalla = useCallback(async () => {
     if (pistasRef.current.pantalla) {
       quitarPista('pantalla')
-      return
+      return null
     }
-    const pista = await pedir('pantalla')
+    const { pista, permiso } = await pedir('pantalla')
     if (pista) ponerPista('pantalla', pista)
+    return permiso
   }, [pedir, ponerPista, quitarPista])
 
   const detenerTodo = useCallback(() => {
+    // Anula las peticiones pendientes: si el navegador responde después, se detienen solas.
+    generacionRef.current += 1
     quitarPista('audio')
     quitarPista('camara')
     quitarPista('pantalla')
+    if (montadoRef.current) {
+      setPermisos((anteriores) => {
+        const pendientes = RANURAS.filter((ranura) => anteriores[ranura] === 'pidiendo')
+        if (pendientes.length === 0) return anteriores
+        const nuevos = { ...anteriores }
+        for (const ranura of pendientes) nuevos[ranura] = 'sin-pedir'
+        return nuevos
+      })
+    }
   }, [quitarPista])
 
   // Al desmontar (incluido el doble montaje de StrictMode) se detiene todo.
@@ -224,6 +279,7 @@ export function useMediosLocales(): ResultadoMediosLocales {
     montadoRef.current = true
     return () => {
       montadoRef.current = false
+      generacionRef.current += 1
       for (const pista of Object.values(pistasRef.current)) {
         if (!pista) continue
         pista.onended = null
@@ -233,33 +289,44 @@ export function useMediosLocales(): ResultadoMediosLocales {
     }
   }, [])
 
-  // Estado previo del permiso (si el navegador lo informa), para no pedir en vano lo ya bloqueado.
+  // Estado previo del permiso (si el navegador lo informa): evita pedir en vano lo ya bloqueado y
+  // permite saltar el diálogo previo si ya está concedido. Sin Permissions API, o si el navegador
+  // no admite consultar ese permiso (p. ej. la cámara en Firefox), no pasa nada: el estado se
+  // conoce al pedirlo y un rechazo de getUserMedia también queda como 'denegado'.
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !navigator.permissions?.query) return
+    if (typeof navigator === 'undefined' || typeof navigator.permissions?.query !== 'function') return
     let activo = true
     const consultas: Array<{ estado: PermissionStatus; alCambiar: () => void }> = []
     const pares: Array<[Ranura, string]> = [['audio', 'microphone'], ['camara', 'camera']]
     for (const [ranura, nombre] of pares) {
-      navigator.permissions
-        .query({ name: nombre as PermissionName })
+      let consulta: Promise<PermissionStatus>
+      try {
+        consulta = navigator.permissions.query({ name: nombre as PermissionName })
+      } catch {
+        continue // Algunos navegadores lanzan en lugar de rechazar la promesa.
+      }
+      consulta
         .then((estado) => {
           if (!activo) return
           const aplicar = () => {
             if (estado.state === 'denied') {
               fijarPermiso(ranura, 'denegado', `El permiso para usar ${NOMBRE[ranura]} está bloqueado. Puedes activarlo desde el candado de la barra de direcciones.`)
-            } else {
-              // Si lo vuelven a permitir desde el navegador, se limpia el aviso de bloqueo.
-              setPermisos((anteriores) => (anteriores[ranura] === 'denegado'
-                ? { ...anteriores, [ranura]: estado.state === 'granted' ? 'concedido' : 'sin-pedir' }
-                : anteriores))
-              setErrores((anteriores) => ({ ...anteriores, [ranura]: null }))
+              return
             }
+            const anterior = permisosRef.current[ranura]
+            if (anterior === 'pidiendo') return
+            // granted: ya concedido (se salta el diálogo previo). prompt: se volverá a preguntar.
+            const nuevo: EstadoPermiso = estado.state === 'granted'
+              ? (anterior === 'sin-pedir' || anterior === 'denegado' ? 'concedido' : anterior)
+              : (anterior === 'denegado' ? 'sin-pedir' : anterior)
+            // Si lo vuelven a permitir desde el navegador, se limpia el aviso de bloqueo.
+            if (nuevo !== anterior) fijarPermiso(ranura, nuevo, anterior === 'denegado' ? null : erroresRef.current[ranura])
           }
-          if (estado.state === 'denied') aplicar()
+          aplicar()
           estado.addEventListener('change', aplicar)
           consultas.push({ estado, alCambiar: aplicar })
         })
-        .catch(() => { /* Navegador sin soporte para este permiso: se sabrá al pedirlo. */ })
+        .catch(() => { /* Sin soporte para consultar este permiso: se sabrá al pedirlo. */ })
     }
     return () => {
       activo = false
