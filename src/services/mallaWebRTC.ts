@@ -77,9 +77,29 @@ interface Par {
   transceptores: Record<Ranura, RTCRtpTransceiver> | null
   flujos: FlujosRemotos
   cola: Promise<void>
+  /**
+   * true cuando el par envió su estado con webrtc:media-state. Mientras sea false (el backend aún
+   * no tiene ese evento), el estado se deduce de las pistas que llegan: ver mediosDePistas.
+   */
+  mediaConfirmada: boolean
 }
 
 const MAX_CANDIDATOS_EN_COLA = 200
+
+/** Una pista remota cuenta como encendida si existe, sigue viva y está recibiendo datos (no muted). */
+function pistaActiva(flujo: MediaStream | null): boolean {
+  const pista = flujo?.getTracks()[0]
+  return !!pista && pista.readyState === 'live' && !pista.muted
+}
+
+/**
+ * Estado deducido de las pistas recibidas, para cuando no hay webrtc:media-state: si llega video o
+ * audio real, no se muestra como apagado. Apagar cámara o pantalla, o silenciar el micrófono, deja
+ * de enviar la pista (replaceTrack(null)) y la pista remota pasa a muted.
+ */
+function mediosDePistas(flujos: FlujosRemotos): EstadoMedios {
+  return { audio: pistaActiva(flujos.audio), video: pistaActiva(flujos.camara), screen: pistaActiva(flujos.pantalla) }
+}
 
 function advertir(contexto: string, error?: unknown) {
   if (import.meta.env.DEV) console.warn(`[WebRTC] ${contexto}`, error ?? '')
@@ -101,7 +121,7 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
       socketId: par.info.socketId,
       userId: par.info.userId,
       userName: par.info.userName,
-      media: { ...par.info.media },
+      media: par.mediaConfirmada ? { ...par.info.media } : mediosDePistas(par.flujos),
       conexion: par.pc.connectionState,
       flujos: { ...par.flujos },
     }
@@ -197,6 +217,7 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
       transceptores: null,
       flujos: { audio: null, camara: null, pantalla: null },
       cola: Promise.resolve(),
+      mediaConfirmada: false,
     }
     candidatosHuerfanos.delete(info.socketId)
     pares.set(info.socketId, par)
@@ -225,6 +246,10 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
       const actual = par.flujos[ranura]
       if (actual?.getTracks()[0] === track) return
       par.flujos[ranura] = new MediaStream([track])
+      // Sin webrtc:media-state, el estado sale de la pista: se actualiza al recibir o dejar de recibir datos.
+      track.addEventListener('mute', avisar)
+      track.addEventListener('unmute', avisar)
+      track.addEventListener('ended', avisar)
       avisar()
     }
 
@@ -272,7 +297,8 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
     parEntro(info) {
       const existente = pares.get(info.socketId)
       if (existente) {
-        existente.info = { ...info, media: { ...info.media } }
+        // peer-joined no trae el estado de medios: se conserva el que ya se conocía.
+        existente.info = { ...info, media: { ...existente.info.media } }
       } else if (unida && hayLugar()) {
         crearPar(info, true) // polite: espera la oferta del que entra
       }
@@ -288,12 +314,21 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
       }
     },
 
-    descripcion({ from, description }) {
+    descripcion({ from, fromUserId, fromUserName, description }) {
       let par = pares.get(from)
       if (!par) {
-        // Oferta de alguien cuyo aviso de entrada aún no llegó: se le atiende como polite.
+        // Oferta de alguien cuyo aviso de entrada aún no llegó: se le atiende como polite, con el
+        // usuario que el servidor adjunta a la oferta (así US-09 lo agrupa con sus otras pestañas).
         if (!unida || description.type !== 'offer' || !hayLugar()) return
-        par = crearPar({ socketId: from, userId: '', userName: 'Participante', media: { ...MEDIOS_APAGADOS } }, true)
+        par = crearPar({
+          socketId: from,
+          userId: fromUserId,
+          userName: fromUserName || 'Participante',
+          media: { ...MEDIOS_APAGADOS },
+        }, true)
+        avisar()
+      } else if (!par.info.userId && fromUserId) {
+        par.info = { ...par.info, userId: fromUserId, userName: fromUserName || par.info.userName }
         avisar()
       }
       const actual = par
@@ -348,6 +383,7 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
       const par = pares.get(socketId)
       if (!par) return
       par.info.media = { audio, video, screen }
+      par.mediaConfirmada = true
       avisar()
     },
   })

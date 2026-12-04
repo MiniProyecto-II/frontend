@@ -2,12 +2,35 @@ import { io } from 'socket.io-client'
 import { peticion } from './api'
 import { auth } from './firebase'
 
+/** Mensaje del chat con el formato del backend (US-10): API REST, new-message y ack de send-message. */
 export interface MensajeChat {
   id: string
-  uid: string | null
-  username: string
+  roomId?: string
+  userId: string | null
+  userName: string
   text: string
   createdAt?: string | { seconds?: number; _seconds?: number; nanoseconds?: number; _nanoseconds?: number }
+}
+
+/**
+ * Convierte lo que llega del servidor en un MensajeChat, o null si no es un mensaje válido
+ * (sin id o sin texto). Acepta el formato actual (userId, userName) y el anterior a US-10
+ * (uid, username), por si quedan datos o clientes antiguos.
+ */
+export function normalizarMensaje(valor: unknown): MensajeChat | null {
+  if (typeof valor !== 'object' || valor === null) return null
+  const m = valor as Record<string, unknown>
+  if (typeof m.id !== 'string' || !m.id || typeof m.text !== 'string') return null
+  const userId = typeof m.userId === 'string' ? m.userId : typeof m.uid === 'string' ? m.uid : null
+  const userName = typeof m.userName === 'string' ? m.userName : typeof m.username === 'string' ? m.username : ''
+  return {
+    id: m.id,
+    roomId: typeof m.roomId === 'string' ? m.roomId : undefined,
+    userId,
+    userName: userName.trim() || 'Usuario',
+    text: m.text,
+    createdAt: m.createdAt as MensajeChat['createdAt'],
+  }
 }
 
 export function fechaMensaje(valor: MensajeChat['createdAt']): string | undefined {
@@ -202,8 +225,9 @@ export function conectarSalaChat(roomId: string, callbacks: {
     }
   }
 
-  function recibir(mensaje: MensajeChat & { roomId: string }) {
-    if (!cerrado && mensaje.roomId === roomId) incorporar([mensaje])
+  function recibir(datos: unknown) {
+    const mensaje = normalizarMensaje(datos)
+    if (!cerrado && mensaje && mensaje.roomId === roomId) incorporar([mensaje])
   }
   function desconectado() {
     callbacks.unido?.(null)
@@ -249,6 +273,8 @@ export function conectarSalaChat(roomId: string, callbacks: {
   }
 
   socket.on('connect', entrar)
+  // new-message es el nombre actual (US-10); message:new, el anterior. Los duplicados se descartan por id.
+  socket.on('new-message', recibir)
   socket.on('message:new', recibir)
   socket.on('presence:update', presenciaActualizada)
   socket.on('disconnect', desconectado)
@@ -329,8 +355,10 @@ export async function cargarHistorial(
     throw new Error('El historial recibido no tiene el formato esperado.')
   }
 
-  if (datos.some((item) => !item || typeof item.id !== 'string' || typeof item.text !== 'string' || typeof item.username !== 'string')) {
-    throw new Error('El historial contiene mensajes con formato incorrecto. Inténtalo de nuevo.')
+  const mensajes = datos.map(normalizarMensaje).filter((mensaje): mensaje is MensajeChat => mensaje !== null)
+  // Un mensaje dañado no debe impedir ver el resto del historial: se omite.
+  if (mensajes.length < datos.length && import.meta.env.DEV) {
+    console.warn(`[chat] Se omitieron ${datos.length - mensajes.length} mensajes del historial con formato incorrecto.`)
   }
-  return ordenarMensajes(datos as MensajeChat[])
+  return ordenarMensajes(mensajes)
 }
