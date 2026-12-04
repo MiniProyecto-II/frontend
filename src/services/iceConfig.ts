@@ -1,7 +1,12 @@
 /**
  * Configuración ICE (STUN/TURN) para las RTCPeerConnection de la sala (TS-03).
  *
- * Todo sale de variables de entorno; no hay servidores ni credenciales en el código:
+ * Origen, en este orden (ver elegirConfiguracionIce):
+ * 1. iceServers del ack de join-room: el servidor los lee de sus variables ICE_*.
+ * 2. Respaldo: variables de entorno del build, si el servidor no entrega ninguno.
+ * 3. Nada: lista vacía y una advertencia en consola. No hay servidores por defecto.
+ *
+ * No hay servidores ni credenciales en el código. Variables de respaldo:
  * - VITE_STUN_URLS: lista separada por comas (stun: o stuns:).
  * - VITE_TURN_URL: una o varias URL separadas por comas (turn: o turns:).
  * - VITE_TURN_USERNAME y VITE_TURN_CREDENTIAL: credenciales del TURN.
@@ -33,6 +38,7 @@ export interface ConfiguracionIce {
 
 const ESQUEMAS_STUN = ['stun:', 'stuns:']
 const ESQUEMAS_TURN = ['turn:', 'turns:']
+const OPCIONES_BASE: RTCConfiguration = { bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' }
 
 /** Separa una lista por comas, quita espacios y descarta vacíos y duplicados. */
 function separarUrls(valor: string | undefined): string[] {
@@ -87,14 +93,41 @@ export function construirConfiguracionIce(variables: VariablesIce): Configuracio
   }
 
   return {
-    configuracion: { iceServers, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' },
+    configuracion: { ...OPCIONES_BASE, iceServers },
     diagnostico: { hayStun: stunValidas.length > 0, hayTurn, advertencias },
   }
 }
 
+export type OrigenIce = 'servidor' | 'variables' | 'ninguno'
+
+export interface ConfiguracionElegida {
+  configuracion: RTCConfiguration
+  origen: OrigenIce
+}
+
+/**
+ * Elige los servidores ICE de la malla: los del servidor si trae alguno; si no, las VITE_*;
+ * si tampoco hay, una lista vacía con advertencia (solo conectarán equipos de la misma red).
+ * Las advertencias nunca incluyen URLs ni credenciales.
+ */
+export function elegirConfiguracionIce(
+  delServidor: RTCIceServer[] | null,
+  respaldo: ConfiguracionIce = obtenerConfiguracionIce(),
+): ConfiguracionElegida {
+  if (delServidor && delServidor.length > 0) {
+    return { configuracion: { ...OPCIONES_BASE, iceServers: delServidor }, origen: 'servidor' }
+  }
+  const variables = respaldo.configuracion.iceServers ?? []
+  if (variables.length > 0) {
+    return { configuracion: { ...OPCIONES_BASE, iceServers: variables }, origen: 'variables' }
+  }
+  console.warn('[ICE] Ni el servidor ni las variables VITE_* tienen servidores STUN/TURN: solo conectarán equipos de la misma red.')
+  return { configuracion: { ...OPCIONES_BASE, iceServers: [] }, origen: 'ninguno' }
+}
+
 let enCache: ConfiguracionIce | null = null
 
-/** Configuración ICE de la app, leída una sola vez de import.meta.env. */
+/** Configuración ICE de respaldo (VITE_*), leída una sola vez de import.meta.env. */
 export function obtenerConfiguracionIce(): ConfiguracionIce {
   if (!enCache) {
     enCache = construirConfiguracionIce({
