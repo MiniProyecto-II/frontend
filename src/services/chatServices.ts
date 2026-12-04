@@ -56,6 +56,12 @@ export function crearSocketChat() {
 }
 
 export type SocketChat = ReturnType<typeof crearSocketChat>
+
+/** Usuario presente en la sala según presence:update (una entrada por uid, aunque tenga varias pestañas). */
+export interface UsuarioPresente {
+  uid: string
+  username: string
+}
 export type EstadoConexionChat = 'Conectado' | 'Reconectando…' | 'Sin conexión'
 
 /** Reingresa y recupera el historial en cada conexión, incluida una reconexión. */
@@ -69,6 +75,11 @@ export function conectarSalaChat(roomId: string, callbacks: {
    * cuando el socket se desconecta. Lo usa la videollamada (TS-03) para unirse a la malla.
    */
   unido?: (socketId: string | null) => void
+  /**
+   * Lista de presentes en cada presence:update (US-09). null cuando el socket se desconecta:
+   * la lista deja de ser fiable hasta el siguiente presence:update.
+   */
+  presentes?: (usuarios: UsuarioPresente[] | null) => void
 }) {
   const socket = crearSocketChat()
   let cerrado = false
@@ -84,7 +95,9 @@ export function conectarSalaChat(roomId: string, callbacks: {
 
   function presenciaActualizada(datos: { roomId: string; users: Array<{ uid: string; username: string }> }) {
     if (cerrado || datos?.roomId !== roomId || !Array.isArray(datos.users)) return
-    const actuales = new Map(datos.users.map((usuario) => [usuario.uid, usuario.username]))
+    const usuarios = datos.users.filter((usuario): usuario is UsuarioPresente =>
+      typeof usuario?.uid === 'string' && usuario.uid !== '' && typeof usuario.username === 'string')
+    const actuales = new Map(usuarios.map((usuario) => [usuario.uid, usuario.username]))
     if (presentes) {
       const propios = auth?.currentUser?.uid
       for (const [uid, nombre] of actuales) {
@@ -95,6 +108,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
       }
     }
     presentes = actuales
+    callbacks.presentes?.([...actuales].map(([uid, username]) => ({ uid, username })))
   }
 
   function ocultarHistorial() {
@@ -194,6 +208,7 @@ export function conectarSalaChat(roomId: string, callbacks: {
   function desconectado() {
     callbacks.unido?.(null)
     presentes = null
+    callbacks.presentes?.(null)
     version++
     falloDetectado = true
     clearTimeout(esperaRecuperacion)

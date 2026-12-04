@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import AvatarIniciales from '../components/AvatarIniciales'
 import EstadoCargando from '../components/EstadoCargando'
 import EstadoError from '../components/EstadoError'
 import Boton from '../components/Boton'
@@ -19,9 +18,12 @@ import {
   type MensajeChat,
   type SocketChat,
   type EstadoConexionChat,
+  type UsuarioPresente,
 } from '../services/chatServices'
 import { useRef } from 'react'
-import MedioWebRTC from '../components/MedioWebRTC'
+import CuadriculaParticipantes from '../components/CuadriculaParticipantes'
+import AvisosPresencia from '../components/AvisosPresencia'
+import { construirParticipantes } from '../utils/participantesSala'
 import { useVideollamada } from '../hooks/useVideollamada'
 
 
@@ -44,6 +46,8 @@ const [reintentoChat, setReintentoChat] = useState(0)
 const chatConectado = estadoConexion === 'Conectado'
 const [errorChat, setErrorChat] = useState<string | null>(null)
 const [avisosPresencia, setAvisosPresencia] = useState<Array<{ id: string; texto: string }>>([])
+// Presentes según presence:update (US-09); null hasta el primero o tras perder el socket.
+const [presentes, setPresentes] = useState<UsuarioPresente[] | null>(null)
 interface EstadoSalaNav {
   salaRecienCreada?: SalaEstudio
   esAnfitrion?: boolean
@@ -81,6 +85,7 @@ useEffect(() => {
         ...anteriores, { id: crypto.randomUUID(), texto },
       ].slice(-20)),
       unido: setSocketUnido,
+      presentes: setPresentes,
     })
     socketRef.current = conexion.socket
     setSocketChat(conexion.socket)
@@ -89,6 +94,7 @@ useEffect(() => {
       conexion.cerrar()
       setSocketChat((actual) => (actual === conexion.socket ? null : actual))
       setSocketUnido(null)
+      setPresentes(null)
       if (socketRef.current === conexion.socket) {
         socketRef.current = null
         cargarAnterioresRef.current = null
@@ -112,6 +118,25 @@ const camaraActiva = medios.medios.video
 const pantallaActiva = medios.medios.screen
 const erroresMedios = [medios.errores.audio, medios.errores.camara, medios.errores.pantalla]
   .filter((mensaje): mensaje is string => !!mensaje)
+
+// Cuadrícula (US-09): solo presentes; sala.participantes aporta avatar e iniciales.
+const participantes = useMemo(() => {
+  if (!perfil) return []
+  return construirParticipantes({
+    propio: {
+      uid: perfil.uid,
+      nombre: perfil.firstName,
+      iniciales: obtenerIniciales(perfil.firstName, perfil.lastName),
+      avatar: perfil.avatar,
+      media: medios.medios,
+      camara: medios.flujoCamara,
+      pantalla: medios.flujoPantalla,
+    },
+    presentes,
+    pares: llamada.pares,
+    perfiles: sala?.participantes ?? [],
+  })
+}, [perfil, medios.medios, medios.flujoCamara, medios.flujoPantalla, presentes, llamada.pares, sala?.participantes])
 
 function salirDeLaSala() {
   salir()
@@ -249,9 +274,7 @@ useEffect(() => {
   }
 
   const esAnfitrion = perfil.uid === sala.anfitrionUid
-  const inicialesUsuario = obtenerIniciales(perfil.firstName, perfil.lastName)
-  const otrosParticipantes = sala.participantes.filter((p) => p.uid !== perfil.uid)
-  const totalParticipantes = 1 + otrosParticipantes.length
+  const totalParticipantes = participantes.length
 
   return (
 
@@ -302,6 +325,9 @@ useEffect(() => {
         </div>
       )}
 
+      {/* Entradas y salidas: fuera de las pestañas para que se vean y se anuncien en ambas. */}
+      <AvisosPresencia avisos={avisosPresencia} />
+
       {/* Selector de pestañas solo en móvil (Sala / Chat) */}
       <div role="tablist" aria-label="Vistas de la sala" className="grid grid-cols-2 gap-2 lg:hidden">
         <button
@@ -332,82 +358,19 @@ useEffect(() => {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Columna izquierda (2/3): Participantes + Barra de controles */}
         <div className={`flex flex-col gap-5 lg:col-span-2 ${pestanaMovil === 'chat' ? 'hidden lg:flex' : 'flex'}`}>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {/* Tarjeta del usuario actual (Anfitrión / Tú) */}
-            <article className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-2xl border border-acento/50 bg-acento/15 p-6 text-center">
-              <AvatarIniciales iniciales={inicialesUsuario} avatar={perfil.avatar} tamano="lg" />
-              <p className="mt-1 font-bold text-texto">Tú · {perfil.firstName}</p>
-              <p className="text-xs text-texto-suave">
-                {microfonoActivo ? 'Micrófono activo' : 'Micrófono silenciado'}
-              </p>
-              <p className="text-xs text-texto-suave">{camaraActiva ? 'Cámara encendida' : 'Cámara apagada'}</p>
-              {medios.flujoCamara && (
-                <MedioWebRTC tipo="video" flujo={medios.flujoCamara} etiqueta="Tu cámara" silenciado espejo />
-              )}
-              {medios.flujoPantalla && (
-                <MedioWebRTC tipo="video" flujo={medios.flujoPantalla} etiqueta="Tu pantalla compartida" silenciado />
-              )}
-            </article>
-
-            {/* Demás participantes o tarjeta de invitación */}
-            {otrosParticipantes.length === 0 ? (
-              <article className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-borde bg-superficie p-6 text-center">
-                <p className="font-semibold text-texto">Esperando a tu grupo</p>
-                <p className="max-w-xs text-xs leading-relaxed text-texto-suave">
-                  Comparte el ID <span className="font-mono font-semibold text-texto">{sala.id}</span> para que tus
-                  compañeros se unan.
-                </p>
-              </article>
-            ) : (
-              otrosParticipantes.map((p) => (
-                <article
-                  key={p.uid || p.username}
-                  className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-2xl border border-borde bg-superficie p-6 text-center"
-                >
-                  <AvatarIniciales iniciales={p.iniciales} avatar={p.avatar} tamano="lg" />
-                  <p className="mt-1 font-bold text-texto">{p.username}</p>
-                  <p className="text-xs text-texto-suave">Micrófono silenciado</p>
-                </article>
-              ))
-            )}
-          </div>
-
-          {/* Videollamada (TS-03): estado y participantes conectados por WebRTC */}
-          <section aria-labelledby="titulo-videollamada" className="flex flex-col gap-3">
-            <h2 id="titulo-videollamada" className="text-sm font-semibold text-texto">Videollamada</h2>
-            <p role="status" aria-live="polite" className="text-xs text-texto-suave">
+          {/* Participantes (US-09): cuadrícula con quienes están presentes y sus estados de medios */}
+          <section aria-labelledby="titulo-participantes" className="flex flex-col gap-3">
+            <h2 id="titulo-participantes" className="sr-only">Participantes</h2>
+            <CuadriculaParticipantes participantes={participantes} idSala={sala.id} />
+            {/* Solo estado de la videollamada: las entradas y salidas se anuncian en AvisosPresencia. */}
+            <p role="status" aria-live="polite" className="text-xs text-texto-suave empty:-mt-3">
               {avisoLlamada
                 ?? llamada.mensaje
-                ?? (llamada.estado === 'conectada'
-                  ? (llamada.pares.length === 1 ? '1 persona más en la llamada.' : `${llamada.pares.length} personas más en la llamada.`)
-                  : llamada.estado === 'uniendo' ? 'Entrando a la videollamada…' : '')}
+                ?? (llamada.estado === 'uniendo' ? 'Entrando a la videollamada…' : '')}
             </p>
             {erroresMedios.map((mensaje) => (
               <Alerta key={mensaje} tipo="error">{mensaje}</Alerta>
             ))}
-            {llamada.pares.length > 0 && (
-              <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {llamada.pares.map((par) => (
-                  <li key={par.socketId} className="flex flex-col gap-2 rounded-2xl border border-borde bg-superficie p-4">
-                    <p className="font-bold text-texto">{par.userName}</p>
-                    <p className="text-xs text-texto-suave">
-                      {par.media.audio ? 'Micrófono activo' : 'Micrófono silenciado'}
-                      {' · '}
-                      {par.media.video ? 'Cámara encendida' : 'Cámara apagada'}
-                      {par.media.screen ? ' · Compartiendo pantalla' : ''}
-                      {par.conexion !== 'connected' ? ` · Conexión: ${par.conexion}` : ''}
-                    </p>
-                    {par.flujos.audio && <MedioWebRTC tipo="audio" flujo={par.flujos.audio} etiqueta={`Audio de ${par.userName}`} />}
-                    {par.media.video && par.flujos.camara && (
-                      <MedioWebRTC tipo="video" flujo={par.flujos.camara} etiqueta={`Cámara de ${par.userName}`} />
-                    )}
-                    {par.media.screen && par.flujos.pantalla && (
-                      <MedioWebRTC tipo="video" flujo={par.flujos.pantalla} etiqueta={`Pantalla de ${par.userName}`} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
           </section>
 
           {/* Barra inferior de controles */}
@@ -462,7 +425,6 @@ useEffect(() => {
 <Chat
   key={id}
   estadoConexion={estadoConexion}
-  avisosPresencia={avisosPresencia}
   cargarAnteriores={async () => {
     const cargar = cargarAnterioresRef.current
     if (!cargar) throw new Error('El chat no está conectado. Vuelve a intentarlo al recuperar la conexión.')

@@ -18,10 +18,13 @@ export function opcionAvatar(id: string | undefined): OpcionAvatar {
   return AVATARES.find((a) => a.id === id) ?? AVATARES[0]
 }
 
+const CLASES_TAMANO = { md: 'size-9 text-sm', lg: 'size-14 text-lg', xl: 'size-16 text-xl' } as const
+
 interface Props {
   iniciales: string
   avatar?: string
-  tamano?: 'md' | 'lg'
+  /** md 36 px · lg 56 px · xl 64 px (recuadros de la sala, US-09). */
+  tamano?: 'md' | 'lg' | 'xl'
 }
 
 /** Círculo de color con las iniciales de la persona. Decorativo: el nombre ya está escrito al lado. */
@@ -30,7 +33,7 @@ function AvatarIniciales({ iniciales, avatar, tamano = 'md' }: Props) {
     <span
       aria-hidden="true"
       className={`inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ${
-        tamano === 'lg' ? 'size-14 text-lg' : 'size-9 text-sm'
+        CLASES_TAMANO[tamano]
       } ${opcionAvatar(avatar).clase}`}
     >
       {iniciales}

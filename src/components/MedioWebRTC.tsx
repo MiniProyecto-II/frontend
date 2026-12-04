@@ -9,13 +9,18 @@ interface Props {
   silenciado?: boolean
   /** Voltea la vista previa de la propia cámara, como un espejo. */
   espejo?: boolean
+  /**
+   * cover recorta sin deformar (cámara en el recuadro); contain muestra la imagen completa
+   * con bandas (pantalla compartida). Por defecto contain, como en TS-03.
+   */
+  ajuste?: 'contain' | 'cover'
 }
 
 /**
  * Muestra un MediaStream en un <video> o <audio>. Asigna srcObject al cambiar el flujo y lo vacía
  * al desmontarse (TS-03 · FE-02), para no retener pistas ya cerradas.
  */
-function MedioWebRTC({ flujo, tipo, etiqueta, silenciado = false, espejo = false }: Props) {
+function MedioWebRTC({ flujo, tipo, etiqueta, silenciado = false, espejo = false, ajuste = 'contain' }: Props) {
   const ref = useRef<HTMLMediaElement | null>(null)
 
   useEffect(() => {
@@ -43,7 +48,9 @@ function MedioWebRTC({ flujo, tipo, etiqueta, silenciado = false, espejo = false
       muted={silenciado}
       aria-label={etiqueta}
       data-medio={silenciado ? 'video-local' : 'video-remoto'}
-      className={`aspect-video w-full rounded-xl bg-black object-contain ${espejo ? '-scale-x-100' : ''}`}
+      className={`aspect-video w-full rounded-xl bg-black ${ajuste === 'cover' ? 'object-cover' : 'object-contain'} ${
+        espejo ? '-scale-x-100' : ''
+      }`}
     />
   )
 }
