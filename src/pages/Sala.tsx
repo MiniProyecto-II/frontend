@@ -21,6 +21,8 @@ import {
   type EstadoConexionChat,
 } from '../services/chatServices'
 import { useRef } from 'react'
+import MedioWebRTC from '../components/MedioWebRTC'
+import { useVideollamada } from '../hooks/useVideollamada'
 
 
 
@@ -32,6 +34,9 @@ function obtenerIniciales(nombres: string, apellidos: string): string {
 function Sala() {
   // Dentro de Sala():
 const socketRef = useRef<SocketChat | null>(null)
+// Socket y socket.id confirmado tras join-room: la videollamada (TS-03) los necesita como estado.
+const [socketChat, setSocketChat] = useState<SocketChat | null>(null)
+const [socketUnido, setSocketUnido] = useState<string | null>(null)
 const cargarAnterioresRef = useRef<(() => Promise<void>) | null>(null)
 const [mensajesChat, setMensajesChat] = useState<MensajeChat[]>([])
 const [estadoConexion, setEstadoConexion] = useState<EstadoConexionChat>('Reconectando…')
@@ -56,9 +61,6 @@ interface EstadoSalaNav {
   const [idCopiado, setIdCopiado] = useState(false)
   const [pestanaMovil, setPestanaMovil] = useState<'sala' | 'chat'>('sala')
 
-  // Estados locales de los controles multimedia
-  const [microfonoActivo, setMicrofonoActivo] = useState(false)
-  const [camaraActiva, setCamaraActiva] = useState(false)
 
 
 
@@ -78,11 +80,15 @@ useEffect(() => {
       presencia: (texto) => setAvisosPresencia((anteriores) => [
         ...anteriores, { id: crypto.randomUUID(), texto },
       ].slice(-20)),
+      unido: setSocketUnido,
     })
     socketRef.current = conexion.socket
+    setSocketChat(conexion.socket)
     cargarAnterioresRef.current = conexion.cargarAnteriores
     return () => {
       conexion.cerrar()
+      setSocketChat((actual) => (actual === conexion.socket ? null : actual))
+      setSocketUnido(null)
       if (socketRef.current === conexion.socket) {
         socketRef.current = null
         cargarAnterioresRef.current = null
@@ -93,6 +99,24 @@ useEffect(() => {
     setErrorChat(err instanceof Error ? err.message : 'No pudimos conectar el chat.')
   }
 }, [id, perfil?.uid, salaEliminada, reintentoChat, conectarSalaChat])
+
+// Videollamada (TS-03). Interfaz mínima de prueba: la del prototipo llega con las HU.
+const { medios, llamada, salir, aviso: avisoLlamada } = useVideollamada({
+  socket: socketChat,
+  socketId: socketUnido,
+  roomId: id,
+  salaEliminada: !!salaEliminada,
+})
+const microfonoActivo = medios.medios.audio
+const camaraActiva = medios.medios.video
+const pantallaActiva = medios.medios.screen
+const erroresMedios = [medios.errores.audio, medios.errores.camara, medios.errores.pantalla]
+  .filter((mensaje): mensaje is string => !!mensaje)
+
+function salirDeLaSala() {
+  salir()
+  navigate('/salas')
+}
 async function enviarMensajeReal(texto: string): Promise<void> {
   const contenido = texto.trim()
   const socket = socketRef.current
@@ -317,6 +341,12 @@ useEffect(() => {
                 {microfonoActivo ? 'Micrófono activo' : 'Micrófono silenciado'}
               </p>
               <p className="text-xs text-texto-suave">{camaraActiva ? 'Cámara encendida' : 'Cámara apagada'}</p>
+              {medios.flujoCamara && (
+                <MedioWebRTC tipo="video" flujo={medios.flujoCamara} etiqueta="Tu cámara" silenciado espejo />
+              )}
+              {medios.flujoPantalla && (
+                <MedioWebRTC tipo="video" flujo={medios.flujoPantalla} etiqueta="Tu pantalla compartida" silenciado />
+              )}
             </article>
 
             {/* Demás participantes o tarjeta de invitación */}
@@ -342,12 +372,51 @@ useEffect(() => {
             )}
           </div>
 
+          {/* Videollamada (TS-03): estado y participantes conectados por WebRTC */}
+          <section aria-labelledby="titulo-videollamada" className="flex flex-col gap-3">
+            <h2 id="titulo-videollamada" className="text-sm font-semibold text-texto">Videollamada</h2>
+            <p role="status" aria-live="polite" className="text-xs text-texto-suave">
+              {avisoLlamada
+                ?? llamada.mensaje
+                ?? (llamada.estado === 'conectada'
+                  ? (llamada.pares.length === 1 ? '1 persona más en la llamada.' : `${llamada.pares.length} personas más en la llamada.`)
+                  : llamada.estado === 'uniendo' ? 'Entrando a la videollamada…' : '')}
+            </p>
+            {erroresMedios.map((mensaje) => (
+              <Alerta key={mensaje} tipo="error">{mensaje}</Alerta>
+            ))}
+            {llamada.pares.length > 0 && (
+              <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {llamada.pares.map((par) => (
+                  <li key={par.socketId} className="flex flex-col gap-2 rounded-2xl border border-borde bg-superficie p-4">
+                    <p className="font-bold text-texto">{par.userName}</p>
+                    <p className="text-xs text-texto-suave">
+                      {par.media.audio ? 'Micrófono activo' : 'Micrófono silenciado'}
+                      {' · '}
+                      {par.media.video ? 'Cámara encendida' : 'Cámara apagada'}
+                      {par.media.screen ? ' · Compartiendo pantalla' : ''}
+                      {par.conexion !== 'connected' ? ` · Conexión: ${par.conexion}` : ''}
+                    </p>
+                    {par.flujos.audio && <MedioWebRTC tipo="audio" flujo={par.flujos.audio} etiqueta={`Audio de ${par.userName}`} />}
+                    {par.media.video && par.flujos.camara && (
+                      <MedioWebRTC tipo="video" flujo={par.flujos.camara} etiqueta={`Cámara de ${par.userName}`} />
+                    )}
+                    {par.media.screen && par.flujos.pantalla && (
+                      <MedioWebRTC tipo="video" flujo={par.flujos.pantalla} etiqueta={`Pantalla de ${par.userName}`} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
           {/* Barra inferior de controles */}
           <div className="flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-borde bg-superficie p-3">
             <button
               type="button"
-              onClick={() => setMicrofonoActivo((v) => !v)}
+              onClick={() => void medios.alternarMicrofono()}
               aria-pressed={microfonoActivo}
+              aria-busy={medios.permisos.audio === 'pidiendo' || undefined}
               className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
             >
               {microfonoActivo ? 'Silenciar mic.' : 'Activar mic.'}
@@ -355,14 +424,27 @@ useEffect(() => {
 
             <button
               type="button"
-              onClick={() => setCamaraActiva((v) => !v)}
+              onClick={() => void medios.alternarCamara()}
               aria-pressed={camaraActiva}
+              aria-busy={medios.permisos.camara === 'pidiendo' || undefined}
               className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
             >
               {camaraActiva ? 'Apagar cámara' : 'Encender cámara'}
             </button>
 
-            <Boton to="/salas" variante="peligro" ancho="auto">
+            {medios.puedeCompartirPantalla && (
+              <button
+                type="button"
+                onClick={() => void medios.alternarPantalla()}
+                aria-pressed={pantallaActiva}
+                aria-busy={medios.permisos.pantalla === 'pidiendo' || undefined}
+                className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
+              >
+                {pantallaActiva ? 'Dejar de compartir' : 'Compartir pantalla'}
+              </button>
+            )}
+
+            <Boton variante="peligro" ancho="auto" onClick={salirDeLaSala}>
               Salir
             </Boton>
           </div>
@@ -399,7 +481,7 @@ useEffect(() => {
 />
         </aside>
       </div>
-      {pestanaMovil === 'chat' && <div className="lg:hidden"><Boton to="/salas" variante="peligro">Salir de la sala</Boton></div>}
+      {pestanaMovil === 'chat' && <div className="lg:hidden"><Boton variante="peligro" onClick={salirDeLaSala}>Salir de la sala</Boton></div>}
     </section>
   )
 }

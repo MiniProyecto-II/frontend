@@ -1,0 +1,414 @@
+/**
+ * Malla P2P de la sala (TS-03): una RTCPeerConnection por par, de 2 a 4 participantes.
+ *
+ * Reglas:
+ * - Ofrece quien entra: al unirse crea una conexión "impolite" con cada par que ya estaba.
+ *   Quien ya estaba crea la suya como "polite" y espera la oferta.
+ * - Las colisiones se resuelven con "perfect negotiation" (el polite cede y acepta la oferta ajena).
+ * - Quien ofrece crea 3 transceivers fijos en este orden: audio, cámara, pantalla.
+ *   Quien responde NO crea transceivers: reutiliza los que llegan con la oferta y los pone en
+ *   sendrecv antes de crear la respuesta.
+ * - Encender, apagar o cambiar una pista usa replaceTrack. Solo se renegocia si un transceiver
+ *   no está en un modo que permita enviar (el navegador dispara negotiationneeded).
+ * - Los candidatos ICE que llegan antes de la descripción remota se guardan en cola.
+ *
+ * No detiene las pistas locales: son de quien las creó (useMediosLocales). Sí cierra las
+ * conexiones, quita sus manejadores y suelta los flujos remotos.
+ */
+import type { SocketChat } from './chatServices'
+import { obtenerConfiguracionIce } from './iceConfig'
+import {
+  MAX_PARTICIPANTES_MALLA,
+  MEDIOS_APAGADOS,
+  enviarCandidato,
+  enviarDescripcion,
+  enviarEstadoMedios,
+  escucharSenal,
+  salirMalla,
+  unirseMalla,
+  type EstadoMedios,
+  type ParRemoto,
+} from './webrtcSenal'
+
+export type Ranura = 'audio' | 'camara' | 'pantalla'
+export const RANURAS: readonly Ranura[] = ['audio', 'camara', 'pantalla']
+const TIPO_RANURA: Record<Ranura, 'audio' | 'video'> = { audio: 'audio', camara: 'video', pantalla: 'video' }
+
+export type PistasLocales = Record<Ranura, MediaStreamTrack | null>
+export const SIN_PISTAS: PistasLocales = { audio: null, camara: null, pantalla: null }
+
+export type FlujosRemotos = Record<Ranura, MediaStream | null>
+
+/** Lo que la interfaz necesita de cada par. Objeto nuevo en cada cambio; los MediaStream se reutilizan. */
+export interface ParVista {
+  socketId: string
+  userId: string
+  userName: string
+  media: EstadoMedios
+  conexion: RTCPeerConnectionState
+  flujos: FlujosRemotos
+}
+
+export type EstadoMalla = 'uniendo' | 'conectada' | 'sin-conexion' | 'error'
+
+export interface OpcionesMalla {
+  socket: SocketChat
+  roomId: string
+  pistas: PistasLocales
+  medios: EstadoMedios
+  cambio: (pares: ParVista[]) => void
+  estado: (estado: EstadoMalla, mensaje?: string) => void
+}
+
+export interface Malla {
+  establecerPista: (ranura: Ranura, pista: MediaStreamTrack | null) => void
+  establecerMedios: (medios: EstadoMedios) => void
+  cerrar: () => void
+}
+
+interface Par {
+  info: ParRemoto
+  pc: RTCPeerConnection
+  educado: boolean
+  haciendoOferta: boolean
+  ignorarOferta: boolean
+  aplicandoRespuesta: boolean
+  candidatosPendientes: RTCIceCandidateInit[]
+  transceptores: Record<Ranura, RTCRtpTransceiver> | null
+  flujos: FlujosRemotos
+  cola: Promise<void>
+}
+
+const MAX_CANDIDATOS_EN_COLA = 200
+
+function advertir(contexto: string, error?: unknown) {
+  if (import.meta.env.DEV) console.warn(`[WebRTC] ${contexto}`, error ?? '')
+}
+
+export function crearMalla(opciones: OpcionesMalla): Malla {
+  const { socket, roomId } = opciones
+  const { configuracion } = obtenerConfiguracionIce()
+  const pares = new Map<string, Par>()
+  /** Candidatos de pares que aún no tienen conexión (llegaron antes que la oferta). */
+  const candidatosHuerfanos = new Map<string, RTCIceCandidateInit[]>()
+  let pistas: PistasLocales = { ...opciones.pistas }
+  let medios: EstadoMedios = { ...opciones.medios }
+  let unida = false
+  let cerrada = false
+
+  function vista(par: Par): ParVista {
+    return {
+      socketId: par.info.socketId,
+      userId: par.info.userId,
+      userName: par.info.userName,
+      media: { ...par.info.media },
+      conexion: par.pc.connectionState,
+      flujos: { ...par.flujos },
+    }
+  }
+
+  function avisar() {
+    if (!cerrada) opciones.cambio([...pares.values()].map(vista))
+  }
+
+  /** Solo se emite con el socket conectado: así Socket.IO no acumula señales viejas para la reconexión. */
+  function emitir(enviar: () => void) {
+    if (!cerrada && socket.connected) enviar()
+  }
+
+  /** Serializa el trabajo asíncrono de un par (descripciones y candidatos) para evitar carreras. */
+  function encolar(par: Par, tarea: () => Promise<void>) {
+    par.cola = par.cola
+      .then(() => (pares.get(par.info.socketId) === par && !cerrada ? tarea() : undefined))
+      .catch((error) => advertir(`Señalización con ${par.info.socketId}`, error))
+  }
+
+  /**
+   * Asocia los transceivers de la conexión a las ranuras. En quien responde salen de la oferta,
+   * en el orden de sus m-lines (audio, cámara, pantalla).
+   */
+  function asignarTransceptores(par: Par): boolean {
+    if (par.transceptores) return true
+    const lista = par.pc.getTransceivers().filter((t) => t.direction !== 'stopped')
+    if (lista.length < RANURAS.length) return false
+    const asignados = {} as Record<Ranura, RTCRtpTransceiver>
+    for (const [indice, ranura] of RANURAS.entries()) {
+      const transceptor = lista[indice]
+      if (transceptor.receiver.track.kind !== TIPO_RANURA[ranura]) {
+        advertir(`La oferta de ${par.info.socketId} no trae los medios en el orden esperado.`)
+        return false
+      }
+      asignados[ranura] = transceptor
+    }
+    par.transceptores = asignados
+    return true
+  }
+
+  function ranuraDe(par: Par, transceptor: RTCRtpTransceiver): Ranura | null {
+    if (!asignarTransceptores(par) || !par.transceptores) return null
+    return RANURAS.find((ranura) => par.transceptores?.[ranura] === transceptor) ?? null
+  }
+
+  async function aplicarPista(par: Par, ranura: Ranura) {
+    const transceptor = par.transceptores?.[ranura]
+    if (!transceptor || par.pc.signalingState === 'closed') return
+    const pista = pistas[ranura]
+    // Renegociar solo si hace falta: si el transceiver no puede enviar, el cambio de dirección
+    // dispara negotiationneeded y perfect negotiation se encarga del resto.
+    if (pista && transceptor.direction !== 'sendrecv' && transceptor.direction !== 'sendonly') {
+      transceptor.direction = 'sendrecv'
+    }
+    if (transceptor.sender.track === pista) return
+    try {
+      await transceptor.sender.replaceTrack(pista)
+    } catch (error) {
+      advertir(`No se pudo cambiar la pista de ${ranura} con ${par.info.socketId}`, error)
+    }
+  }
+
+  async function aplicarPistas(par: Par) {
+    for (const ranura of RANURAS) await aplicarPista(par, ranura)
+  }
+
+  async function agregarCandidato(par: Par, candidato: RTCIceCandidateInit) {
+    try {
+      await par.pc.addIceCandidate(candidato)
+    } catch (error) {
+      // Los candidatos de una oferta ignorada fallan a propósito; no son errores.
+      if (!par.ignorarOferta) advertir(`Candidato ICE rechazado de ${par.info.socketId}`, error)
+    }
+  }
+
+  async function vaciarCandidatos(par: Par) {
+    const pendientes = par.candidatosPendientes.splice(0)
+    for (const candidato of pendientes) await agregarCandidato(par, candidato)
+  }
+
+  function crearPar(info: ParRemoto, educado: boolean): Par {
+    const pc = new RTCPeerConnection(configuracion)
+    const par: Par = {
+      info: { ...info, media: { ...info.media } },
+      pc,
+      educado,
+      haciendoOferta: false,
+      ignorarOferta: false,
+      aplicandoRespuesta: false,
+      candidatosPendientes: candidatosHuerfanos.get(info.socketId) ?? [],
+      transceptores: null,
+      flujos: { audio: null, camara: null, pantalla: null },
+      cola: Promise.resolve(),
+    }
+    candidatosHuerfanos.delete(info.socketId)
+    pares.set(info.socketId, par)
+
+    pc.onnegotiationneeded = async () => {
+      try {
+        par.haciendoOferta = true
+        await pc.setLocalDescription()
+        const descripcion = pc.localDescription
+        if (descripcion) emitir(() => enviarDescripcion(socket, roomId, info.socketId, descripcion))
+      } catch (error) {
+        advertir(`No se pudo crear la oferta para ${info.socketId}`, error)
+      } finally {
+        par.haciendoOferta = false
+      }
+    }
+
+    pc.onicecandidate = ({ candidate }) => {
+      // candidate null = fin de candidatos; no hace falta enviarlo.
+      if (candidate) emitir(() => enviarCandidato(socket, roomId, info.socketId, candidate))
+    }
+
+    pc.ontrack = ({ track, transceiver }) => {
+      const ranura = ranuraDe(par, transceiver)
+      if (!ranura) return
+      const actual = par.flujos[ranura]
+      if (actual?.getTracks()[0] === track) return
+      par.flujos[ranura] = new MediaStream([track])
+      avisar()
+    }
+
+    pc.onconnectionstatechange = () => {
+      // Solo quien ofreció reinicia ICE, para que los dos lados no lo hagan a la vez.
+      if (pc.connectionState === 'failed' && !par.educado) pc.restartIce()
+      avisar()
+    }
+
+    if (!educado) {
+      // Quien ofrece crea los 3 transceivers. Al añadirlos se dispara negotiationneeded.
+      const creados = {} as Record<Ranura, RTCRtpTransceiver>
+      for (const ranura of RANURAS) {
+        creados[ranura] = pc.addTransceiver(pistas[ranura] ?? TIPO_RANURA[ranura], { direction: 'sendrecv' })
+      }
+      par.transceptores = creados
+    }
+    return par
+  }
+
+  function cerrarPar(par: Par) {
+    const { pc } = par
+    pc.onnegotiationneeded = null
+    pc.onicecandidate = null
+    pc.ontrack = null
+    pc.onconnectionstatechange = null
+    pc.close()
+    par.flujos = { audio: null, camara: null, pantalla: null }
+    par.candidatosPendientes = []
+    pares.delete(par.info.socketId)
+  }
+
+  function cerrarPares() {
+    for (const par of [...pares.values()]) cerrarPar(par)
+    candidatosHuerfanos.clear()
+  }
+
+  function hayLugar() {
+    return pares.size < MAX_PARTICIPANTES_MALLA - 1
+  }
+
+  // --- Señales recibidas -----------------------------------------------------
+
+  const quitarEscucha = escucharSenal(socket, roomId, {
+    parEntro(info) {
+      const existente = pares.get(info.socketId)
+      if (existente) {
+        existente.info = { ...info, media: { ...info.media } }
+      } else if (unida && hayLugar()) {
+        crearPar(info, true) // polite: espera la oferta del que entra
+      }
+      avisar()
+    },
+
+    parSalio({ socketId }) {
+      const par = pares.get(socketId)
+      candidatosHuerfanos.delete(socketId)
+      if (par) {
+        cerrarPar(par)
+        avisar()
+      }
+    },
+
+    descripcion({ from, description }) {
+      let par = pares.get(from)
+      if (!par) {
+        // Oferta de alguien cuyo aviso de entrada aún no llegó: se le atiende como polite.
+        if (!unida || description.type !== 'offer' || !hayLugar()) return
+        par = crearPar({ socketId: from, userId: '', userName: 'Participante', media: { ...MEDIOS_APAGADOS } }, true)
+        avisar()
+      }
+      const actual = par
+      encolar(actual, async () => {
+        const { pc } = actual
+        if (pc.signalingState === 'closed') return
+        const listoParaOferta = !actual.haciendoOferta
+          && (pc.signalingState === 'stable' || actual.aplicandoRespuesta)
+        const colision = description.type === 'offer' && !listoParaOferta
+        actual.ignorarOferta = !actual.educado && colision
+        if (actual.ignorarOferta) return
+
+        actual.aplicandoRespuesta = description.type === 'answer'
+        try {
+          await pc.setRemoteDescription(description)
+        } finally {
+          actual.aplicandoRespuesta = false
+        }
+        await vaciarCandidatos(actual)
+
+        if (description.type === 'offer') {
+          // Reutiliza los transceivers de la oferta, en sendrecv, antes de responder.
+          if (asignarTransceptores(actual) && actual.transceptores) {
+            for (const ranura of RANURAS) actual.transceptores[ranura].direction = 'sendrecv'
+            await aplicarPistas(actual)
+          }
+          await pc.setLocalDescription()
+          const respuesta = pc.localDescription
+          if (respuesta) emitir(() => enviarDescripcion(socket, roomId, from, respuesta))
+        }
+      })
+    },
+
+    candidato({ from, candidate }) {
+      const par = pares.get(from)
+      if (!par) {
+        const cola = candidatosHuerfanos.get(from) ?? []
+        if (cola.length < MAX_CANDIDATOS_EN_COLA) cola.push(candidate)
+        candidatosHuerfanos.set(from, cola)
+        return
+      }
+      encolar(par, async () => {
+        if (!par.pc.remoteDescription) {
+          if (par.candidatosPendientes.length < MAX_CANDIDATOS_EN_COLA) par.candidatosPendientes.push(candidate)
+          return
+        }
+        await agregarCandidato(par, candidate)
+      })
+    },
+
+    estadoMedios({ socketId, audio, video, screen }) {
+      const par = pares.get(socketId)
+      if (!par) return
+      par.info.media = { audio, video, screen }
+      avisar()
+    },
+  })
+
+  function alDesconectar() {
+    unida = false
+    cerrarPares()
+    avisar()
+    opciones.estado('sin-conexion', 'Se perdió la conexión. La videollamada se reanudará al reconectar.')
+  }
+  socket.on('disconnect', alDesconectar)
+
+  // --- Entrada a la malla ----------------------------------------------------
+
+  opciones.estado('uniendo')
+  unirseMalla(socket, roomId)
+    .then(({ peers }) => {
+      if (cerrada) return
+      if (peers.length >= MAX_PARTICIPANTES_MALLA) {
+        salirMalla(socket, roomId)
+        opciones.estado('error', `La videollamada admite hasta ${MAX_PARTICIPANTES_MALLA} participantes.`)
+        return
+      }
+      unida = true
+      for (const par of peers) {
+        if (!pares.has(par.socketId)) crearPar(par, false) // impolite: ofrece quien entra
+      }
+      emitir(() => enviarEstadoMedios(socket, roomId, medios))
+      opciones.estado('conectada')
+      avisar()
+    })
+    .catch((error: unknown) => {
+      if (cerrada) return
+      advertir('No se pudo entrar a la videollamada', error)
+      opciones.estado('error', 'La videollamada no está disponible ahora. El chat sigue funcionando.')
+    })
+
+  // --- API -------------------------------------------------------------------
+
+  return {
+    establecerPista(ranura, pista) {
+      if (cerrada || pistas[ranura] === pista) return
+      pistas = { ...pistas, [ranura]: pista }
+      for (const par of pares.values()) void aplicarPista(par, ranura)
+    },
+
+    establecerMedios(nuevos) {
+      if (cerrada) return
+      medios = { ...nuevos }
+      if (unida) emitir(() => enviarEstadoMedios(socket, roomId, medios))
+    },
+
+    cerrar() {
+      if (cerrada) return
+      // Se avisa al servidor antes de marcarla cerrada (emitir comprueba "cerrada").
+      salirMalla(socket, roomId)
+      cerrada = true
+      unida = false
+      quitarEscucha()
+      socket.off('disconnect', alDesconectar)
+      cerrarPares()
+    },
+  }
+}
