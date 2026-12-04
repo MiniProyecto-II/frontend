@@ -46,12 +46,17 @@ export function useWebRTC({ socket, socketId, roomId, habilitado, pistas, medios
   })
   const mallaRef = useRef<Malla | null>(null)
   const [generacion, setGeneracion] = useState(0)
+  // Micrófono silenciado: no se envía su pista (replaceTrack(null)) y al reactivarlo se vuelve a
+  // poner. Así se deja de enviar audio y el otro lado ve su pista remota en muted: sin
+  // webrtc:media-state en el backend, es lo que le indica «Micrófono silenciado». Sin renegociar.
+  const enviadas: PistasLocales = { ...pistas, audio: medios.audio ? pistas.audio : null }
+
   // Valores actuales para crear la malla sin que cambiar de pista la reconstruya.
-  const pistasRef = useRef(pistas)
+  const pistasRef = useRef(enviadas)
   const mediosRef = useRef(medios)
 
   useEffect(() => {
-    pistasRef.current = pistas
+    pistasRef.current = enviadas
     mediosRef.current = medios
   })
 
@@ -86,7 +91,7 @@ export function useWebRTC({ socket, socketId, roomId, habilitado, pistas, medios
 
   const reiniciar = useCallback(() => setGeneracion((anterior) => anterior + 1), [])
 
-  const { audio, camara, pantalla } = pistas
+  const { audio, camara, pantalla } = enviadas
   useEffect(() => {
     const malla = mallaRef.current
     if (!malla) return

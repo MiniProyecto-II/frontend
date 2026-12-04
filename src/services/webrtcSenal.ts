@@ -1,28 +1,38 @@
 /**
- * Señalización WebRTC (TS-03) sobre el socket autenticado del chat.
+ * Señalización WebRTC sobre el socket autenticado del chat, con el contrato de backend-realtime
+ * (origin/main, realtime.ts y mesh.ts):
  *
- * ⚠️ CONTRATO PROPUESTO, pendiente de acordar con Backend: backend-realtime todavía no
- * implementa estos eventos. Si Backend cambia nombres o datos, se ajusta solo este archivo.
+ * - join-room { roomId } (alias room:join): ack { socketId, peers: [{ socketId, userId, userName }],
+ *   iceServers, ... }. Repetirlo no duplica la presencia ni la malla (no reemite peer-joined).
+ * - peer-joined / peer-left (servidor → demás): { roomId, socketId, userId, userName[, reason] }.
+ * - webrtc-offer / webrtc-answer: { roomId, to, sdp: { type, sdp } } → { roomId, from, fromUserId,
+ *   fromUserName, sdp }. webrtc-ice-candidate: { roomId, to, candidate } → { ..., candidate }.
+ *   Ack { ok, data | error }. Sin callback el servidor responde con realtime:error incluso si
+ *   todo salió bien: por eso siempre se emiten con callback.
+ * - No hay evento para salir de la malla: el servidor quita al par al desconectarse (peer-left).
+ * - El servidor no limita la malla a 4: el límite lo aplica el cliente (MAX_PARTICIPANTES_MALLA).
+ * - webrtc:media-state NO existe aún en el backend. Se envía y se escucha igual (Socket.IO descarta
+ *   en silencio los eventos sin manejador): funcionará sin cambios cuando Backend lo implemente.
  *
- * Requisito previo: el socket debe estar unido a la sala del chat (join-room confirmado).
  * Los pares se identifican por socketId (un mismo usuario puede tener varias pestañas).
+ * Si Backend cambia nombres o datos, se ajusta solo este archivo.
  */
 import { confirmarEvento, type SocketChat } from './chatServices'
 
 export const EVENTOS_WEBRTC = {
-  /** Cliente → servidor (ack): { roomId } → { selfId, peers } */
-  unirse: 'webrtc:join',
-  /** Cliente → servidor: { roomId } */
-  salir: 'webrtc:leave',
-  /** Servidor → los demás: { roomId, socketId, userId, userName, media } */
-  parEntro: 'webrtc:peer-joined',
-  /** Servidor → sala: { roomId, socketId, userId } */
-  parSalio: 'webrtc:peer-left',
-  /** Cliente → servidor: { roomId, to, description } · Servidor → destino: { roomId, from, description } */
-  descripcion: 'webrtc:description',
-  /** Cliente → servidor: { roomId, to, candidate } · Servidor → destino: { roomId, from, candidate } */
-  candidato: 'webrtc:ice-candidate',
-  /** Cliente → servidor: { roomId, audio, video, screen } · Servidor → sala: + { socketId, userId } */
+  /** Cliente → servidor (ack): { roomId } → { socketId, peers, iceServers, ... }. Es el join-room del chat. */
+  unirse: 'join-room',
+  /** Servidor → los demás: { roomId, socketId, userId, userName } (sin estado de medios) */
+  parEntro: 'peer-joined',
+  /** Servidor → sala: { roomId, socketId, userId, userName, reason, detail? } */
+  parSalio: 'peer-left',
+  /** Cliente → servidor (ack): { roomId, to, sdp: { type: 'offer', sdp } } · Servidor → destino: { roomId, from, fromUserId, fromUserName, sdp } */
+  oferta: 'webrtc-offer',
+  /** Igual que oferta, con sdp.type 'answer'. */
+  respuesta: 'webrtc-answer',
+  /** Cliente → servidor (ack): { roomId, to, candidate } · Servidor → destino: { roomId, from, fromUserId, fromUserName, candidate } */
+  candidato: 'webrtc-ice-candidate',
+  /** PREPARADO, aún no existe en el backend. Cliente → servidor: { roomId, audio, video, screen } · Servidor → sala: + { socketId, userId } */
   estadoMedios: 'webrtc:media-state',
 } as const
 
@@ -51,6 +61,9 @@ export interface RespuestaUnirse {
 
 export interface DescripcionRecibida {
   from: string
+  /** Usuario del socket que envía (lo añade el servidor); '' si no vino. */
+  fromUserId: string
+  fromUserName: string
   description: RTCSessionDescriptionInit
 }
 
@@ -102,6 +115,9 @@ function esCandidato(valor: unknown): valor is RTCIceCandidateInit {
     && (valor.sdpMLineIndex === undefined || valor.sdpMLineIndex === null || Number.isInteger(valor.sdpMLineIndex))
 }
 
+/** Límites del servidor (realtime.ts): SDP ≤ 30 000 caracteres, candidato ≤ 2000. */
+const SDP_MAXIMO = 30_000
+
 function leerMedios(valor: unknown): EstadoMedios {
   const datos = esRegistro(valor) ? valor : {}
   return { audio: datos.audio === true, video: datos.video === true, screen: datos.screen === true }
@@ -121,23 +137,42 @@ function leerPar(valor: unknown): ParRemoto | null {
 // Envío
 // ---------------------------------------------------------------------------
 
-/** Entra a la malla de la sala. Devuelve el socketId propio y los pares que ya estaban. */
+type Confirmacion = { ok?: boolean; error?: { code?: string; message?: string } }
+
+/**
+ * Emite una señal con callback: el servidor responde por ack (sin callback emitiría realtime:error).
+ * Un rechazo (p. ej. PEER_NOT_FOUND si el par ya se fue) no es grave: solo se avisa en desarrollo.
+ */
+function emitirSenal(socket: SocketChat, evento: string, datos: Record<string, unknown>): void {
+  if (!socket.connected) return
+  socket.emit(evento, datos, (respuesta: Confirmacion | undefined) => {
+    if (respuesta?.ok === false && import.meta.env.DEV) {
+      console.warn(`[WebRTC] ${evento} rechazado: ${respuesta.error?.code ?? '?'} ${respuesta.error?.message ?? ''}`)
+    }
+  })
+}
+
+/**
+ * Entra a la malla de la sala repitiendo join-room (el chat ya lo hizo; repetirlo no duplica nada).
+ * Devuelve el socketId propio y los pares que ya estaban.
+ */
 export async function unirseMalla(socket: SocketChat, roomId: string): Promise<RespuestaUnirse> {
   const datos = await confirmarEvento<unknown>(socket, EVENTOS_WEBRTC.unirse, { roomId })
-  if (!esRegistro(datos) || !esTextoCorto(datos.selfId) || !Array.isArray(datos.peers)) {
+  if (!esRegistro(datos) || !esTextoCorto(datos.socketId) || !Array.isArray(datos.peers)) {
     throw new Error('El servidor respondió a la videollamada con un formato inesperado.')
   }
-  const selfId = datos.selfId
+  const selfId = datos.socketId
   const peers = datos.peers
     .map(leerPar)
     .filter((par): par is ParRemoto => par !== null && par.socketId !== selfId)
   return { selfId, peers }
 }
 
-/** Sale de la malla. Sin ack: debe funcionar también al cerrar la pestaña. */
-export function salirMalla(socket: SocketChat, roomId: string): void {
-  if (socket.connected) socket.emit(EVENTOS_WEBRTC.salir, { roomId })
-}
+/**
+ * El backend no tiene un evento para salir solo de la malla (room:leave también sacaría del chat):
+ * al cerrar la sala se cierra el socket y el servidor avisa peer-left a los demás. No emite nada.
+ */
+export function salirMalla(_socket: SocketChat, _roomId: string): void {}
 
 export function enviarDescripcion(
   socket: SocketChat,
@@ -145,11 +180,18 @@ export function enviarDescripcion(
   to: string,
   description: RTCSessionDescriptionInit,
 ): void {
-  // Se envía un objeto plano: RTCSessionDescription no siempre se serializa igual.
-  socket.emit(EVENTOS_WEBRTC.descripcion, {
+  // Solo offer y answer viajan: el rollback del perfect negotiation es local.
+  if (description.type !== 'offer' && description.type !== 'answer') return
+  const sdp = description.sdp ?? ''
+  if (!sdp || sdp.length > SDP_MAXIMO) {
+    if (import.meta.env.DEV) console.warn(`[WebRTC] SDP ${description.type} vacío o demasiado largo (${sdp.length}).`)
+    return
+  }
+  // Objeto plano: RTCSessionDescription no siempre se serializa igual.
+  emitirSenal(socket, description.type === 'offer' ? EVENTOS_WEBRTC.oferta : EVENTOS_WEBRTC.respuesta, {
     roomId,
     to,
-    description: { type: description.type, sdp: description.sdp ?? '' },
+    sdp: { type: description.type, sdp },
   })
 }
 
@@ -162,9 +204,10 @@ export function enviarCandidato(
   const plano = 'toJSON' in candidate && typeof candidate.toJSON === 'function'
     ? candidate.toJSON()
     : candidate
-  socket.emit(EVENTOS_WEBRTC.candidato, { roomId, to, candidate: plano })
+  emitirSenal(socket, EVENTOS_WEBRTC.candidato, { roomId, to, candidate: plano })
 }
 
+/** PREPARADO: el backend aún no tiene webrtc:media-state. Sin ack (no hay quien responda). */
 export function enviarEstadoMedios(socket: SocketChat, roomId: string, medios: EstadoMedios): void {
   if (socket.connected) socket.emit(EVENTOS_WEBRTC.estadoMedios, { roomId, ...medios })
 }
@@ -196,10 +239,19 @@ export function escucharSenal(
       userId: esTextoCorto(datos.userId) ? datos.userId : '',
     })
   }
-  const alDescripcion = (datos: unknown) => {
-    if (!deEstaSala(datos) || !esTextoCorto(datos.from) || !esDescripcion(datos.description)) return
-    manejadores.descripcion({ from: datos.from, description: datos.description })
+  // webrtc-offer y webrtc-answer: { from, fromUserId, fromUserName, sdp: { type, sdp } }.
+  const alDescripcion = (tipo: 'offer' | 'answer') => (datos: unknown) => {
+    if (!deEstaSala(datos) || !esTextoCorto(datos.from) || !esDescripcion(datos.sdp)) return
+    if (datos.sdp.type !== tipo) return
+    manejadores.descripcion({
+      from: datos.from,
+      fromUserId: esTextoCorto(datos.fromUserId) ? datos.fromUserId : '',
+      fromUserName: esTextoCorto(datos.fromUserName, 120) ? datos.fromUserName : '',
+      description: { type: datos.sdp.type, sdp: datos.sdp.sdp },
+    })
   }
+  const alOferta = alDescripcion('offer')
+  const alRespuesta = alDescripcion('answer')
   const alCandidato = (datos: unknown) => {
     if (!deEstaSala(datos) || !esTextoCorto(datos.from) || !esCandidato(datos.candidate)) return
     manejadores.candidato({ from: datos.from, candidate: datos.candidate })
@@ -215,14 +267,16 @@ export function escucharSenal(
 
   socket.on(EVENTOS_WEBRTC.parEntro, alEntrar)
   socket.on(EVENTOS_WEBRTC.parSalio, alSalir)
-  socket.on(EVENTOS_WEBRTC.descripcion, alDescripcion)
+  socket.on(EVENTOS_WEBRTC.oferta, alOferta)
+  socket.on(EVENTOS_WEBRTC.respuesta, alRespuesta)
   socket.on(EVENTOS_WEBRTC.candidato, alCandidato)
   socket.on(EVENTOS_WEBRTC.estadoMedios, alEstadoMedios)
 
   return () => {
     socket.off(EVENTOS_WEBRTC.parEntro, alEntrar)
     socket.off(EVENTOS_WEBRTC.parSalio, alSalir)
-    socket.off(EVENTOS_WEBRTC.descripcion, alDescripcion)
+    socket.off(EVENTOS_WEBRTC.oferta, alOferta)
+    socket.off(EVENTOS_WEBRTC.respuesta, alRespuesta)
     socket.off(EVENTOS_WEBRTC.candidato, alCandidato)
     socket.off(EVENTOS_WEBRTC.estadoMedios, alEstadoMedios)
   }

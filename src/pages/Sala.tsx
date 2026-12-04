@@ -17,6 +17,7 @@ import {
   confirmarEvento,
   fechaMensaje,
   ordenarMensajes,
+  normalizarMensaje,
   type MensajeChat,
   type SocketChat,
   type EstadoConexionChat,
@@ -216,13 +217,16 @@ async function enviarMensajeReal(texto: string): Promise<void> {
     throw new Error('El chat no está conectado.')
   }
 
-  const mensaje = await confirmarEvento<MensajeChat>(
+  const confirmado = await confirmarEvento<unknown>(
     socket,
     'message:send',
     { roomId: id, text: contenido },
   )
+  // El servidor ya guardó el mensaje; si la confirmación no trae un mensaje válido, llegará por new-message.
+  const mensaje = normalizarMensaje(confirmado)
+  if (!mensaje) return
 
-  // La confirmación y message:new pueden llegar para el mismo mensaje.
+  // La confirmación y new-message pueden llegar para el mismo mensaje.
   setMensajesChat((anteriores) =>
     anteriores.some((item) => item.id === mensaje.id)
       ? anteriores
@@ -501,8 +505,8 @@ useEffect(() => {
   sinPermisosMedios={bloqueados.length > 0}
   mensajes={mensajesChat.map((mensaje) => ({
     id: mensaje.id,
-    autorUid: mensaje.uid ?? '',
-    autor: mensaje.username,
+    autorUid: mensaje.userId ?? '',
+    autor: mensaje.userName,
     texto: mensaje.text,
     fecha: fechaMensaje(mensaje.createdAt),
   }))}
