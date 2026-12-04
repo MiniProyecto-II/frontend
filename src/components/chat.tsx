@@ -18,13 +18,15 @@ interface Props {
   reintentarConexion: () => void
   cargarAnteriores: () => Promise<void>
   avisosPresencia?: Array<{ id: string; texto: string }>
+  /** US-12: micrófono o cámara bloqueados. Muestra «El chat sigue disponible…» junto al campo. */
+  sinPermisosMedios?: boolean
 }
 
 // La API entrega el historial completo: paginamos su visualización sin inventar cursores.
 const TAMANO_PAGINA = 30
 
 export default function Chat({ userId, mensajes, enviarMensaje, estadoConexion,
-  reintentarConexion, cargarAnteriores, avisosPresencia = [] }: Props) {
+  reintentarConexion, cargarAnteriores, avisosPresencia = [], sinPermisosMedios = false }: Props) {
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -202,6 +204,9 @@ export default function Chat({ userId, mensajes, enviarMensaje, estadoConexion,
         <p className="sr-only" role="status">{hayNuevos ? 'Hay mensajes nuevos. Usa el botón para ir al final.' : ''}</p>
       </div>
       <form onSubmit={(evento) => { evento.preventDefault(); void enviar() }} className="mt-3 flex flex-col gap-4">
+        {sinPermisosMedios && (
+          <p className="text-xs text-exito">El chat sigue disponible sin permisos de audio/video.</p>
+        )}
         <label htmlFor="mensaje-chat" className="text-sm uppercase text-texto-suave">Mensaje</label>
         <textarea id="mensaje-chat" ref={mensajeRef} value={texto} readOnly={enviando} maxLength={4000}
           onChange={(evento) => { setTexto(evento.target.value); setError(null) }}
