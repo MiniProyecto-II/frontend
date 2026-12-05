@@ -7,7 +7,7 @@ import EstadoCargando from '../components/EstadoCargando'
 import { useAuth } from '../hooks/useAuth'
 import { useTituloPagina } from '../hooks/useTituloPagina'
 import { ApiError } from '../services/api'
-import { obtenerSalaPorId } from '../services/salasService'
+import { obtenerSalaPorId, unirseASala } from '../services/salasService'
 
 interface ErroresFormulario {
   id?: string
@@ -43,6 +43,14 @@ function UnirseSala() {
     setUniendo(true)
     setErrores({})
     try {
+      // Guarda la membresía (Mis salas). Solo «sala no existe» detiene la entrada: cualquier otro
+      // fallo no impide entrar, porque el servidor de tiempo real también la registra al unirse.
+      try {
+        await unirseASala(codigo)
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404 && err.codigo === 'ROOM_NOT_FOUND') throw err
+        if (import.meta.env.DEV) console.warn('[Salas] No se pudo registrar la membresía', err)
+      }
       const sala = await obtenerSalaPorId(codigo, perfil.uid)
       if (!sala.id || sala.id !== codigo) {
         setErrores({ id: 'Sala no encontrada. Comprueba el ID con el anfitrión e inténtalo de nuevo.' })
