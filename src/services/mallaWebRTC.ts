@@ -16,7 +16,7 @@
  * conexiones, quita sus manejadores y suelta los flujos remotos.
  */
 import type { SocketChat } from './chatServices'
-import { obtenerConfiguracionIce } from './iceConfig'
+import { elegirConfiguracionIce, type OrigenIce } from './iceConfig'
 import {
   MAX_PARTICIPANTES_MALLA,
   MEDIOS_APAGADOS,
@@ -105,9 +105,60 @@ function advertir(contexto: string, error?: unknown) {
   if (import.meta.env.DEV) console.warn(`[WebRTC] ${contexto}`, error ?? '')
 }
 
+// --- DIAGNÓSTICO TEMPORAL ------------------------------------------------------
+// Se muestra también en producción, para comprobar el video entre redes distintas. Quitar cuando
+// esté confirmado. Solo escribe tipos y protocolos: nunca IPs, puertos ni credenciales.
+
+/** Resume los servidores ICE en uso: cuántas URL de cada tipo y de dónde salieron. */
+function diagnosticarServidores(origen: OrigenIce, servidores: RTCIceServer[]) {
+  const urls = servidores.flatMap((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]))
+  const contar = (prefijo: string) => urls.filter((u) => u.toLowerCase().startsWith(prefijo)).length
+  console.info(
+    `[WebRTC-diag] servidores ICE de ${origen}: STUN ${contar('stun')}, TURN ${contar('turn:')}, TURNS ${contar('turns:')}`,
+  )
+}
+
+type InformeCandidato = { candidateType?: string; protocol?: string; relayProtocol?: string }
+
+/** Lee de getStats el par de candidatos elegido y escribe si es host, srflx, prflx o relay. */
+async function diagnosticarRuta(pc: RTCPeerConnection, nombre: string) {
+  try {
+    const informes = await pc.getStats()
+    let parElegido: Record<string, unknown> | undefined
+    informes.forEach((informe: Record<string, unknown>) => {
+      if (informe.type === 'transport' && typeof informe.selectedCandidatePairId === 'string') {
+        parElegido = informes.get(informe.selectedCandidatePairId)
+      }
+    })
+    if (!parElegido) {
+      // Firefox no informa selectedCandidatePairId: marca el par con selected.
+      informes.forEach((informe: Record<string, unknown>) => {
+        if (informe.type === 'candidate-pair' && (informe.selected === true
+          || (informe.nominated === true && informe.state === 'succeeded'))) parElegido ??= informe
+      })
+    }
+    if (!parElegido) {
+      console.info(`[WebRTC-diag] ${nombre}: conectado, sin par de candidatos en getStats`)
+      return
+    }
+    const local = informes.get(String(parElegido.localCandidateId)) as InformeCandidato | undefined
+    const remoto = informes.get(String(parElegido.remoteCandidateId)) as InformeCandidato | undefined
+    const describir = (c?: InformeCandidato) =>
+      `${c?.candidateType ?? '?'}/${c?.protocol ?? '?'}${c?.relayProtocol ? ` (TURN por ${c.relayProtocol})` : ''}`
+    console.info(`[WebRTC-diag] ${nombre}: local=${describir(local)} remoto=${describir(remoto)}`)
+  } catch {
+    console.info(`[WebRTC-diag] ${nombre}: no se pudo leer getStats`)
+  }
+}
+// --- FIN DIAGNÓSTICO TEMPORAL ---------------------------------------------------
+
 export function crearMalla(opciones: OpcionesMalla): Malla {
   const { socket, roomId } = opciones
-  const { configuracion } = obtenerConfiguracionIce()
+  /**
+   * Se fija con los iceServers del ack de join-room. Antes no se crea ninguna conexión: los pares
+   * solo se crean con la malla unida (ver parEntro y descripcion).
+   */
+  let configuracion: RTCConfiguration = { iceServers: [] }
   const pares = new Map<string, Par>()
   /** Candidatos de pares que aún no tienen conexión (llegaron antes que la oferta). */
   const candidatosHuerfanos = new Map<string, RTCIceCandidateInit[]>()
@@ -254,6 +305,9 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
     }
 
     pc.onconnectionstatechange = () => {
+      // DIAGNÓSTICO TEMPORAL: tipo de candidato al conectar, y aviso si falla.
+      if (pc.connectionState === 'connected') void diagnosticarRuta(pc, par.info.userName)
+      if (pc.connectionState === 'failed') console.info(`[WebRTC-diag] ${par.info.userName}: la conexión ICE falló`)
       // Solo quien ofreció reinicia ICE, para que los dos lados no lo hagan a la vez.
       if (pc.connectionState === 'failed' && !par.educado) pc.restartIce()
       avisar()
@@ -400,8 +454,11 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
 
   opciones.estado('uniendo')
   unirseMalla(socket, roomId)
-    .then(({ peers }) => {
+    .then(({ peers, iceServers }) => {
       if (cerrada) return
+      const elegida = elegirConfiguracionIce(iceServers)
+      configuracion = elegida.configuracion
+      diagnosticarServidores(elegida.origen, configuracion.iceServers ?? []) // DIAGNÓSTICO TEMPORAL
       if (peers.length >= MAX_PARTICIPANTES_MALLA) {
         salirMalla(socket, roomId)
         opciones.estado('error', `La videollamada admite hasta ${MAX_PARTICIPANTES_MALLA} participantes.`)

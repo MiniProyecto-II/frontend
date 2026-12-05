@@ -14,6 +14,9 @@
  * - webrtc:media-state NO existe aún en el backend. Se envía y se escucha igual (Socket.IO descarta
  *   en silencio los eventos sin manejador): funcionará sin cambios cuando Backend lo implemente.
  *
+ * iceServers del ack (STUN/TURN de las variables ICE_* del servidor) se validan aquí y la malla los
+ * usa para sus RTCPeerConnection; si no llegan, se recurre a las VITE_* (iceConfig.ts).
+ *
  * Los pares se identifican por socketId (un mismo usuario puede tener varias pestañas).
  * Si Backend cambia nombres o datos, se ajusta solo este archivo.
  */
@@ -57,6 +60,8 @@ export interface ParRemoto {
 export interface RespuestaUnirse {
   selfId: string
   peers: ParRemoto[]
+  /** STUN/TURN del servidor (ack de join-room). null si no vinieron o no eran válidos. */
+  iceServers: RTCIceServer[] | null
 }
 
 export interface DescripcionRecibida {
@@ -133,6 +138,39 @@ function leerPar(valor: unknown): ParRemoto | null {
   }
 }
 
+const ESQUEMAS_ICE = ['stun:', 'stuns:', 'turn:', 'turns:']
+const MAX_SERVIDORES_ICE = 10
+
+function esUrlIce(valor: unknown): valor is string {
+  if (typeof valor !== 'string' || valor.length > 512 || /\s/.test(valor)) return false
+  const minuscula = valor.toLowerCase()
+  return ESQUEMAS_ICE.some((esquema) => minuscula.startsWith(esquema) && minuscula.length > esquema.length)
+}
+
+/**
+ * Valida los iceServers del ack: { urls: string | string[], username?, credential? }. Descarta
+ * las URL que no son stun/stuns/turn/turns y los TURN sin usuario o credencial.
+ * Devuelve null si el campo no es una lista (servidor antiguo); [] si es una lista vacía.
+ */
+export function leerIceServers(valor: unknown): RTCIceServer[] | null {
+  if (!Array.isArray(valor)) return null
+  const servidores: RTCIceServer[] = []
+  for (const entrada of valor.slice(0, MAX_SERVIDORES_ICE)) {
+    if (!esRegistro(entrada)) continue
+    const urls = (Array.isArray(entrada.urls) ? entrada.urls : [entrada.urls]).filter(esUrlIce)
+    if (urls.length === 0) continue
+    const esTurn = urls.some((url) => url.toLowerCase().startsWith('turn'))
+    const { username, credential } = entrada
+    if (esTurn) {
+      if (!esTextoCorto(username, 512) || !esTextoCorto(credential, 512)) continue
+      servidores.push({ urls, username, credential })
+    } else {
+      servidores.push({ urls })
+    }
+  }
+  return servidores
+}
+
 // ---------------------------------------------------------------------------
 // Envío
 // ---------------------------------------------------------------------------
@@ -165,7 +203,7 @@ export async function unirseMalla(socket: SocketChat, roomId: string): Promise<R
   const peers = datos.peers
     .map(leerPar)
     .filter((par): par is ParRemoto => par !== null && par.socketId !== selfId)
-  return { selfId, peers }
+  return { selfId, peers, iceServers: leerIceServers(datos.iceServers) }
 }
 
 /**
