@@ -166,6 +166,22 @@ export async function obtenerSalaPorId(
   return normalizarSala(data, uidUsuario)
 }
 
+/**
+ * Se une a una sala por su ID (POST /api/v1/rooms/{roomId}/join): el backend la valida y guarda al
+ * usuario de la sesión como miembro, para que aparezca en «Mis salas». El usuario sale del token;
+ * no se envía ningún dato. Repetirlo no duplica nada. Lanza ApiError 404 ROOM_NOT_FOUND si la sala
+ * no existe.
+ */
+export async function unirseASala(roomId: string, signal?: AbortSignal): Promise<void> {
+  if (import.meta.env.VITE_USAR_MOCKS === 'true') return
+
+  await peticion(`${RUTA_SALAS}/${encodeURIComponent(roomId)}/join`, {
+    metodo: 'POST',
+    autenticada: true,
+    signal,
+  })
+}
+
 /** Actualiza el nombre de una sala (PATCH /api/v1/rooms/{roomId}). */
 export async function actualizarSala(
   roomId: string,
