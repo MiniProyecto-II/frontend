@@ -11,8 +11,10 @@
  *   todo salió bien: por eso siempre se emiten con callback.
  * - No hay evento para salir de la malla: el servidor quita al par al desconectarse (peer-left).
  * - El servidor no limita la malla a 4: el límite lo aplica el cliente (MAX_PARTICIPANTES_MALLA).
- * - webrtc:media-state NO existe aún en el backend. Se envía y se escucha igual (Socket.IO descarta
- *   en silencio los eventos sin manejador): funcionará sin cambios cuando Backend lo implemente.
+ * - webrtc:media-state { roomId, audio, video, screen } (ack): cada participante declara qué envía.
+ *   El servidor guarda el último estado, lo reenvía a los demás con { socketId, userId } y lo
+ *   entrega en peers[].media del ack de join-room a quien entra después. Con un backend antiguo
+ *   (sin media en peers ni el evento), la malla deduce el estado de las pistas.
  *
  * iceServers del ack (STUN/TURN de las variables ICE_* del servidor) se validan aquí y la malla los
  * usa para sus RTCPeerConnection; si no llegan, se recurre a las VITE_* (iceConfig.ts).
@@ -35,7 +37,7 @@ export const EVENTOS_WEBRTC = {
   respuesta: 'webrtc-answer',
   /** Cliente → servidor (ack): { roomId, to, candidate } · Servidor → destino: { roomId, from, fromUserId, fromUserName, candidate } */
   candidato: 'webrtc-ice-candidate',
-  /** PREPARADO, aún no existe en el backend. Cliente → servidor: { roomId, audio, video, screen } · Servidor → sala: + { socketId, userId } */
+  /** Cliente → servidor (ack): { roomId, audio, video, screen } · Servidor → demás de la sala: + { socketId, userId } */
   estadoMedios: 'webrtc:media-state',
 } as const
 
@@ -55,6 +57,8 @@ export interface ParRemoto {
   userId: string
   userName: string
   media: EstadoMedios
+  /** true si media viene declarado por el servidor (peers[].media o peer-joined.media). */
+  mediaConfirmada: boolean
 }
 
 export interface RespuestaUnirse {
@@ -128,6 +132,14 @@ function leerMedios(valor: unknown): EstadoMedios {
   return { audio: datos.audio === true, video: datos.video === true, screen: datos.screen === true }
 }
 
+/** ¿Trae los tres estados como booleanos? Solo entonces se considera declarado por el servidor. */
+function esEstadoMedios(valor: unknown): boolean {
+  return esRegistro(valor)
+    && typeof valor.audio === 'boolean'
+    && typeof valor.video === 'boolean'
+    && typeof valor.screen === 'boolean'
+}
+
 function leerPar(valor: unknown): ParRemoto | null {
   if (!esRegistro(valor) || !esTextoCorto(valor.socketId) || !esTextoCorto(valor.userId)) return null
   return {
@@ -135,6 +147,7 @@ function leerPar(valor: unknown): ParRemoto | null {
     userId: valor.userId,
     userName: esTextoCorto(valor.userName, 120) ? valor.userName : 'Participante',
     media: leerMedios(valor.media),
+    mediaConfirmada: esEstadoMedios(valor.media),
   }
 }
 
@@ -245,9 +258,14 @@ export function enviarCandidato(
   emitirSenal(socket, EVENTOS_WEBRTC.candidato, { roomId, to, candidate: plano })
 }
 
-/** PREPARADO: el backend aún no tiene webrtc:media-state. Sin ack (no hay quien responda). */
+/** Declara a los demás qué envía este participante (al unirse y en cada cambio). Con ack. */
 export function enviarEstadoMedios(socket: SocketChat, roomId: string, medios: EstadoMedios): void {
-  if (socket.connected) socket.emit(EVENTOS_WEBRTC.estadoMedios, { roomId, ...medios })
+  emitirSenal(socket, EVENTOS_WEBRTC.estadoMedios, {
+    roomId,
+    audio: medios.audio,
+    video: medios.video,
+    screen: medios.screen,
+  })
 }
 
 // ---------------------------------------------------------------------------

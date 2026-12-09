@@ -78,8 +78,9 @@ interface Par {
   flujos: FlujosRemotos
   cola: Promise<void>
   /**
-   * true cuando el par envió su estado con webrtc:media-state. Mientras sea false (el backend aún
-   * no tiene ese evento), el estado se deduce de las pistas que llegan: ver mediosDePistas.
+   * true cuando el estado de medios lo declaró el par: con webrtc:media-state o en peers[].media /
+   * peer-joined.media del servidor. Mientras sea false (backend antiguo), el estado se deduce de las
+   * pistas que llegan (mediosDePistas), lo que en Firefox no detecta cuándo el otro deja de enviar.
    */
   mediaConfirmada: boolean
 }
@@ -268,7 +269,7 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
       transceptores: null,
       flujos: { audio: null, camara: null, pantalla: null },
       cola: Promise.resolve(),
-      mediaConfirmada: false,
+      mediaConfirmada: info.mediaConfirmada,
     }
     candidatosHuerfanos.delete(info.socketId)
     pares.set(info.socketId, par)
@@ -379,6 +380,7 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
           userId: fromUserId,
           userName: fromUserName || 'Participante',
           media: { ...MEDIOS_APAGADOS },
+          mediaConfirmada: false,
         }, true)
         avisar()
       } else if (!par.info.userId && fromUserId) {
