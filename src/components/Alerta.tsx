@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import AvisoTemporal from './AvisoTemporal'
 
 type Tipo = 'error' | 'aviso' | 'exito'
 
@@ -42,7 +43,7 @@ interface Props {
 
 /** Mensaje de estado: los errores se anuncian de inmediato (alert); avisos y confirmaciones, con calma (status). */
 function Alerta({ tipo, children, id, anunciar = true }: Props) {
-  return (
+  const alerta = (
     <div
       id={id}
       role={anunciar ? (tipo === 'error' ? 'alert' : 'status') : undefined}
@@ -63,6 +64,8 @@ function Alerta({ tipo, children, id, anunciar = true }: Props) {
       <div className="min-w-0 wrap-break-word">{children}</div>
     </div>
   )
+  // Todos los avisos (error, advertencia y éxito) se quitan solos a los 6 segundos.
+  return <AvisoTemporal>{alerta}</AvisoTemporal>
 }
 
 export default Alerta

@@ -9,6 +9,7 @@ import { useTituloPagina } from '../hooks/useTituloPagina'
 import type { SalaEstudio } from '../services/contrato'
 import { obtenerSalaPorId } from '../services/salasService'
 import Alerta from '../components/Alerta'
+import AvisoTemporal from '../components/AvisoTemporal'
 import DialogoPermisoMedios, { type DialogoMedios, type MedioPermiso } from '../components/DialogoPermisoMedios'
 import type { EstadoPermiso } from '../hooks/useMediosLocales'
 import Chat from '../components/chat'
@@ -356,10 +357,12 @@ useEffect(() => {
   <Alerta tipo="error">{estadoNav.aviso}</Alerta>
 )}
 {salaEliminada && (
+  <AvisoTemporal>
   <div role="alert" aria-atomic="true">
     El anfitrión eliminó la sala «{salaEliminada}».
     Volverás a Mis salas.
   </div>
+  </AvisoTemporal>
 )}
 
           <div className="flex flex-wrap items-center gap-3 text-xs text-texto-suave">
@@ -445,7 +448,7 @@ useEffect(() => {
             </p>
             {erroresMedios.map(({ ranura, mensaje, yaExplicado }) => (yaExplicado
               // Ya se anunció en el diálogo de error: se recuerda como texto, sin role="alert".
-              ? <p key={ranura} className="rounded-lg border border-error/60 bg-error-tenue px-4 py-3 text-sm text-error">{mensaje}</p>
+              ? <AvisoTemporal key={ranura}><p className="rounded-lg border border-error/60 bg-error-tenue px-4 py-3 text-sm text-error">{mensaje}</p></AvisoTemporal>
               : <Alerta key={ranura} tipo="error">{mensaje}</Alerta>))}
           </section>
 
