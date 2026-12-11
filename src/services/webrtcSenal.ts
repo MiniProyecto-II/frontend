@@ -84,6 +84,7 @@ export interface CandidatoRecibido {
 export interface EstadoMediosRecibido extends EstadoMedios {
   socketId: string
   userId: string
+  userName?: string
 }
 
 export interface ManejadoresSenal {
@@ -317,6 +318,7 @@ export function escucharSenal(
     manejadores.estadoMedios({
       socketId: datos.socketId,
       userId: esTextoCorto(datos.userId) ? datos.userId : '',
+      userName: esTextoCorto(datos.userName, 120) ? datos.userName : undefined,
       ...leerMedios(datos),
     })
   }

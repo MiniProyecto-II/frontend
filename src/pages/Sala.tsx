@@ -430,11 +430,17 @@ useEffect(() => {
           {/* Participantes (US-09): cuadrícula con quienes están presentes y sus estados de medios */}
           <section aria-labelledby="titulo-participantes" className="flex flex-col gap-3">
             <h2 id="titulo-participantes" className="sr-only">Participantes</h2>
-            <CuadriculaParticipantes participantes={participantes} idSala={sala.id} />
+            <CuadriculaParticipantes
+              participantes={participantes}
+              idSala={sala.id}
+              onDetenerPantalla={() => void medios.alternarPantalla()}
+            />
             {/* Solo estado de la videollamada: las entradas y salidas se anuncian en AvisosPresencia. */}
+            {avisoLlamada && (
+              <Alerta tipo="aviso">{avisoLlamada}</Alerta>
+            )}
             <p role="status" aria-live="polite" className="text-xs text-texto-suave empty:-mt-3">
-              {avisoLlamada
-                ?? llamada.mensaje
+              {llamada.mensaje
                 ?? (llamada.estado === 'uniendo' ? 'Entrando a la videollamada…' : '')}
             </p>
             {erroresMedios.map(({ ranura, mensaje, yaExplicado }) => (yaExplicado
