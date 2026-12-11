@@ -42,7 +42,7 @@ export const EVENTOS_WEBRTC = {
 } as const
 
 /** Máximo de participantes en la malla (incluido uno mismo). */
-export const MAX_PARTICIPANTES_MALLA = 4
+export const MAX_PARTICIPANTES_MALLA = 12
 
 export interface EstadoMedios {
   audio: boolean
