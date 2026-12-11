@@ -121,7 +121,11 @@ function TarjetaParticipante({ participante: p }: Props) {
           texto={audio ? 'Micrófono activo' : 'Micrófono silenciado'}
           destacado={p.propio && audio}
         />
-        <EstadoMedio tipo="camara" activo={video} texto={video ? 'Cámara encendida' : 'Cámara apagada'} />
+        <EstadoMedio 
+        tipo="camara" 
+        activo={video} 
+        texto={video ? 'Cámara encendida' : 'Cámara apagada'} 
+        destacado={p.propio && video} />
         {screen && <EstadoMedio tipo="pantalla" activo texto="Compartiendo pantalla" />}
       </ul>
 
