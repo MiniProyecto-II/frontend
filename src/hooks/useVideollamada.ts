@@ -92,6 +92,72 @@ export function useVideollamada({ socket, socketId, roomId, salaEliminada }: Opc
     setAviso('La sala fue eliminada: se cerró la videollamada y se apagaron micrófono, cámara y pantalla.')
   }, [eliminada, detenerTodo])
 
+  // Si otro participante empieza a compartir pantalla, el servidor nos releva (screen: false).
+  const pantallaActivaRef = useRef(medios.medios.screen)
+  pantallaActivaRef.current = medios.medios.screen
+  const paresRef = useRef(llamada.pares)
+  paresRef.current = llamada.pares
+  const { alternarPantalla } = medios
+
+  // Limpia automáticamente el aviso de relevo a los 6 segundos o si vuelves a presentar
+  useEffect(() => {
+    if (!aviso?.includes('empezó a compartir pantalla')) return
+    if (medios.medios.screen) {
+      setAviso(null)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setAviso(null)
+    }, 6000)
+    return () => window.clearTimeout(timer)
+  }, [aviso, medios.medios.screen])
+
+  useEffect(() => {
+    if (!socket) return
+
+    const mostrarAvisoRelevo = (nombre?: string) => {
+      setAviso(
+        nombre
+          ? `${nombre} empezó a compartir pantalla. Tu presentación se detuvo automáticamente.`
+          : 'Otro participante empezó a compartir pantalla. Tu presentación se detuvo automáticamente.',
+      )
+    }
+
+    const alCambiarMedios = (datos: unknown) => {
+      if (typeof datos !== 'object' || datos === null) return
+      const evento = datos as { roomId?: unknown; socketId?: unknown; screen?: unknown; userName?: unknown }
+      if (evento.roomId !== roomId) return
+
+      const miSocketId = socket.id ?? socketId
+      const esOtro = Boolean(miSocketId && evento.socketId !== miSocketId)
+
+      if (esOtro && evento.screen === true) {
+        const nombreEvento = typeof evento.userName === 'string' && evento.userName.trim()
+          ? evento.userName.trim()
+          : undefined
+        if (pantallaActivaRef.current) {
+          void alternarPantalla()
+          mostrarAvisoRelevo(nombreEvento)
+        } else if (nombreEvento) {
+          setAviso((actual) =>
+            actual === 'Otro participante empezó a compartir pantalla. Tu presentación se detuvo automáticamente.'
+              ? `${nombreEvento} empezó a compartir pantalla. Tu presentación se detuvo automáticamente.`
+              : actual,
+          )
+        }
+      } else if (!esOtro && evento.screen === false && pantallaActivaRef.current) {
+        const parPresentando = paresRef.current.find((p) => p.media.screen)
+        void alternarPantalla()
+        mostrarAvisoRelevo(parPresentando?.userName)
+      }
+    }
+
+    socket.on('webrtc:media-state', alCambiarMedios)
+    return () => {
+      socket.off('webrtc:media-state', alCambiarMedios)
+    }
+  }, [socket, socketId, roomId, alternarPantalla])
+
   const fallaDefinitiva = useCallback(() => {
     detenerTodo()
     setReconectando(false)

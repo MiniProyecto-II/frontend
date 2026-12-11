@@ -95,7 +95,7 @@ function TarjetaParticipante({ participante: p }: Props) {
           />
         </div>
       ) : p.camara ? (
-        <div className="w-full max-w-48 min-w-0">
+        <div className="w-full min-w-0 overflow-hidden rounded-xl">
           <MedioWebRTC
             key="camara"
             tipo="video"

@@ -58,6 +58,7 @@ export interface OpcionesMalla {
   medios: EstadoMedios
   cambio: (pares: ParVista[]) => void
   estado: (estado: EstadoMalla, mensaje?: string) => void
+  alRelevarPantalla?: (nombrePresentador: string) => void
 }
 
 export interface Malla {
@@ -435,9 +436,16 @@ export function crearMalla(opciones: OpcionesMalla): Malla {
       })
     },
 
-    estadoMedios({ socketId, audio, video, screen }) {
+    estadoMedios({ socketId, userName, audio, video, screen }) {
+      // Si el servidor nos apagó screen: false porque otro compañero tomó el turno de presentar
+      if (socketId === socket.id && !screen && pistas.pantalla) {
+        const quien = [...pares.values()].find((p) => p.info.media.screen)?.info.userName ?? 'Otro participante'
+        opciones.alRelevarPantalla?.(quien)
+        return
+      }
       const par = pares.get(socketId)
       if (!par) return
+      if (userName) par.info.userName = userName
       par.info.media = { audio, video, screen }
       par.mediaConfirmada = true
       avisar()
