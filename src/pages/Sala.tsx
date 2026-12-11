@@ -443,45 +443,118 @@ useEffect(() => {
               : <Alerta key={ranura} tipo="error">{mensaje}</Alerta>))}
           </section>
 
-          {/* Barra inferior de controles */}
-          <div className="flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-borde bg-superficie p-3">
-            <button
-              type="button"
-              onClick={() => alPulsarMedio('audio')}
-              aria-pressed={microfonoActivo}
-              aria-busy={medios.permisos.audio === 'pidiendo' || undefined}
-              className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
-            >
-              {microfonoActivo ? 'Silenciar mic.' : 'Activar mic.'}
-            </button>
+          {/* Barra inferior de controles (US-13 y US-14) */}
+          <div
+            role="toolbar"
+            aria-label="Controles de llamada"
+            className="flex flex-col gap-3 rounded-2xl border border-borde bg-superficie p-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            {/* Grupo de medios: 2 columnas en móvil, fila única compacta en escritorio */}
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              {/* Micrófono */}
+              <button
+                type="button"
+                onClick={() => alPulsarMedio('audio')}
+                aria-pressed={microfonoActivo}
+                aria-busy={medios.permisos.audio === 'pidiendo' || undefined}
+                aria-label={microfonoActivo ? 'Micrófono encendido. Pulsar para silenciar' : 'Micrófono apagado. Pulsar para activar'}
+                title={microfonoActivo ? 'Silenciar micrófono' : 'Activar micrófono'}
+                className={`inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento ${
+                  microfonoActivo
+                    ? 'border-exito/40 bg-exito/15 text-exito hover:bg-exito/25'
+                    : 'border-borde bg-secundario text-texto hover:bg-borde'
+                }`}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+                  <rect x="9" y="2" width="6" height="12" rx="3" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <path d="M12 19v3" />
+                  {!microfonoActivo && <path d="M3 3l18 18" />}
+                </svg>
+                <span>{microfonoActivo ? 'Silenciar mic.' : 'Activar mic.'}</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => alPulsarMedio('camara')}
-              aria-pressed={camaraActiva}
-              aria-busy={medios.permisos.camara === 'pidiendo' || undefined}
-              className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
-            >
-              {camaraActiva ? 'Apagar cámara' : 'Encender cámara'}
-            </button>
+              {/* Cámara */}
+              <button
+                type="button"
+                onClick={() => alPulsarMedio('camara')}
+                aria-pressed={camaraActiva}
+                aria-busy={medios.permisos.camara === 'pidiendo' || undefined}
+                aria-label={camaraActiva ? 'Cámara encendida. Pulsar para apagar' : 'Cámara apagada. Pulsar para encender'}
+                title={camaraActiva ? 'Apagar cámara' : 'Encender cámara'}
+                className={`inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento ${
+                  camaraActiva
+                    ? 'border-exito/40 bg-exito/15 text-exito hover:bg-exito/25'
+                    : 'border-borde bg-secundario text-texto hover:bg-borde'
+                }`}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+                  <rect x="2" y="6" width="13" height="12" rx="2" />
+                  <path d="m15 10 6-3v10l-6-3" />
+                  {!camaraActiva && <path d="M3 3l18 18" />}
+                </svg>
+                <span>{camaraActiva ? 'Apagar cámara' : 'Encender cámara'}</span>
+              </button>
 
-            {medios.puedeCompartirPantalla && (
+              {/* Compartir pantalla (en móvil ocupa 2 columnas si está en la fila de abajo o se adapta limpio) */}
               <button
                 type="button"
                 onClick={() => void medios.alternarPantalla()}
                 aria-pressed={pantallaActiva}
+                aria-disabled={!medios.puedeCompartirPantalla || undefined}
                 aria-busy={medios.permisos.pantalla === 'pidiendo' || undefined}
-                className="min-h-11 cursor-pointer rounded-lg bg-secundario px-4 py-2 text-sm font-semibold text-texto transition-colors hover:bg-borde"
+                aria-label={
+                  !medios.puedeCompartirPantalla
+                    ? 'Compartir pantalla no disponible en este navegador o dispositivo'
+                    : pantallaActiva
+                      ? 'Estás presentando. Pulsar para dejar de compartir'
+                      : 'Compartir pantalla con la sala'
+                }
+                title={
+                  !medios.puedeCompartirPantalla
+                    ? 'Este navegador o dispositivo móvil no permite compartir pantalla'
+                    : pantallaActiva
+                      ? 'Dejar de compartir pantalla'
+                      : 'Compartir pantalla'
+                }
+                className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento sm:col-span-1 ${
+                  !medios.puedeCompartirPantalla
+                    ? 'cursor-not-allowed border-borde bg-secundario/50 text-texto-suave opacity-70'
+                    : pantallaActiva
+                      ? 'cursor-pointer border-acento bg-acento text-white hover:bg-acento/90'
+                      : 'cursor-pointer border-borde bg-secundario text-texto hover:bg-borde'
+                }`}
               >
-                {pantallaActiva ? 'Dejar de compartir' : 'Compartir pantalla'}
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <path d="M8 21h8M12 17v4" />
+                  {!medios.puedeCompartirPantalla && <path d="M3 3l18 18" />}
+                </svg>
+                <span>
+                  {!medios.puedeCompartirPantalla
+                    ? 'Pantalla no disponible'
+                    : pantallaActiva
+                      ? 'Dejar de compartir'
+                      : 'Compartir pantalla'}
+                </span>
               </button>
-            )}
+            </div>
 
-            <Boton variante="peligro" ancho="auto" onClick={salirDeLaSala}>
-              Salir
-            </Boton>
+            {/* Separador visual + Botón Salir diferenciado (S5-C02) */}
+            <div className="flex justify-center border-t border-borde pt-2.5 sm:justify-end sm:border-t-0 sm:border-l sm:pt-0 sm:pl-3">
+              <Boton
+                variante="peligro"
+                ancho="auto"
+                onClick={salirDeLaSala}
+                aria-label="Salir de la sala de estudio"
+                title="Abandonar la sala"
+              >
+                Salir
+              </Boton>
+            </div>
           </div>
-        </div>
+        </div>   
+        
 
         {/* Columna derecha (1/3): Chat de estudio */}
         <aside
