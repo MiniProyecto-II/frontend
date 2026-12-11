@@ -150,7 +150,9 @@ function CuadriculaParticipantes({ participantes, idSala, onDetenerPantalla }: P
       <ul
         aria-label={participantes.length === 1 ? '1 participante' : `${participantes.length} participantes`}
         className={`grid min-w-0 gap-3 max-[22rem]:grid-cols-1 sm:gap-4 ${
-          presentador ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'
+          presentador || participantes.length >= 5
+            ? 'grid-cols-2 sm:grid-cols-3'
+            : 'grid-cols-2'
         }`}
       >
         {participantes.map((participante) => (
