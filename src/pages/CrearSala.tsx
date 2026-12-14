@@ -54,7 +54,6 @@ function CrearSala() {
           avatar: perfil.avatar,
         },
       )
-      // Entra automáticamente a la sala recién creada como anfitrión (S2-C04)
       navigate(`/salas/${encodeURIComponent(salaCreada.id)}`, {
         replace: true,
         state: { salaRecienCreada: salaCreada, esAnfitrion: true },
@@ -66,46 +65,74 @@ function CrearSala() {
   }
 
   return (
-    <section aria-labelledby="titulo-crear-sala" className="mx-auto flex w-full max-w-lg flex-col gap-6">
-      <header className="flex flex-col gap-1.5">
-        <h1 id="titulo-crear-sala" tabIndex={-1} className="text-3xl font-bold tracking-tight text-texto outline-none">
-          {tituloActual}
-        </h1>
-        {!hayError && <p className="text-texto-suave">Dale a tu grupo un espacio propio.</p>}
+    <section aria-labelledby="titulo-crear-sala" className="flex w-full flex-col gap-6">
+      <header className="flex flex-col justify-between gap-4 border-b border-borde pb-5 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-1.5">
+          <h1 id="titulo-crear-sala" tabIndex={-1} className="text-3xl font-bold tracking-tight text-texto outline-none">
+            {tituloActual}
+          </h1>
+          <p className="text-texto-suave">
+            {hayError ? 'Corrige el campo marcado para continuar.' : 'Dale a tu grupo un espacio propio para estudiar.'}
+          </p>
+        </div>
+
+        <Boton to="/salas" variante="secundario" ancho="auto">
+          Volver a Mis salas
+        </Boton>
       </header>
 
-      <form
-        onSubmit={(e) => {
-          void manejarSubmit(e)
-        }}
-        noValidate
-        className="flex flex-col gap-5 rounded-2xl border border-borde bg-superficie p-6 sm:p-8"
-      >
-        <h2 className="text-xl font-bold text-texto">{hayError ? 'Revisa este campo' : 'Crear una sala'}</h2>
-
-        {errorGeneral && <Alerta tipo="error">{errorGeneral}</Alerta>}
-
-        <CampoTexto
-          id="nombre-sala"
-          etiqueta="Nombre de la sala"
-          valor={nombre}
-          onChange={(v) => {
-            setNombre(v)
-            if (errorNombre) setErrorNombre(null)
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <form
+          onSubmit={(e) => {
+            void manejarSubmit(e)
           }}
-          error={errorNombre}
-          maxLength={60}
-        />
+          noValidate
+          className="flex flex-col gap-5 rounded-2xl border border-borde bg-superficie p-6 sm:p-8 lg:col-span-7"
+        >
+          <h2 className="text-xl font-bold text-texto">{hayError ? 'Revisa este campo' : 'Datos de la sala'}</h2>
 
-        <div className="mt-1 flex flex-col gap-3">
-          <Boton type="submit" variante="primario" cargando={creando}>
-            {hayError ? 'Corregir' : 'Crear sala y entrar'}
-          </Boton>
-          <Boton to="/salas" variante="texto">
-            {hayError ? 'Volver a Mis salas' : 'Cancelar'}
-          </Boton>
-        </div>
-      </form>
+          {errorGeneral && <Alerta tipo="error">{errorGeneral}</Alerta>}
+
+          <CampoTexto
+            id="nombre-sala"
+            etiqueta="Nombre de la sala"
+            valor={nombre}
+            onChange={(v) => {
+              setNombre(v)
+              if (errorNombre) setErrorNombre(null)
+            }}
+            error={errorNombre}
+            maxLength={60}
+          />
+
+          <div className="mt-2 flex flex-col gap-3 sm:flex-row">
+            <Boton type="submit" variante="primario" cargando={creando}>
+              {hayError ? 'Corregir' : 'Crear sala y entrar'}
+            </Boton>
+            <Boton to="/salas" variante="secundario">
+              {hayError ? 'Volver a Mis salas' : 'Cancelar'}
+            </Boton>
+          </div>
+        </form>
+
+        <aside className="flex flex-col gap-4 rounded-2xl border border-borde bg-superficie/70 p-6 sm:p-8 lg:col-span-5">
+          <h2 className="text-lg font-bold text-texto">¿Cómo funciona tu sala?</h2>
+          <ul className="flex flex-col gap-3 text-sm leading-relaxed text-texto-suave">
+            <li className="flex items-start gap-2.5">
+              <span className="mt-1 size-2 shrink-0 rounded-full bg-acento" aria-hidden="true" />
+              <span>Al crearla entrarás automáticamente como <strong className="text-texto">anfitrión</strong> y se generará un ID único.</span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span className="mt-1 size-2 shrink-0 rounded-full bg-acento" aria-hidden="true" />
+              <span>Comparte ese ID con tus compañeros para que se unan desde <strong className="text-texto">Unirse con ID</strong>.</span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span className="mt-1 size-2 shrink-0 rounded-full bg-acento" aria-hidden="true" />
+              <span>Tendrás audio, cámara, pantalla compartida y chat en tiempo real sin límite de mensajes.</span>
+            </li>
+          </ul>
+        </aside>
+      </div>
     </section>
   )
 }

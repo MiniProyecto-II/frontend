@@ -55,7 +55,7 @@ type Confirmacion<T> =
   | { ok: true; data: T }
   | { ok: false; error: { code: string; message: string } }
 
-export function crearSocketChat() {
+export function crearSocketChat(avatar?: string) {
   const url = import.meta.env.VITE_REALTIME_URL?.trim()
 
   if (!url) {
@@ -70,9 +70,9 @@ export function crearSocketChat() {
     auth: async (callback) => {
       try {
         const token = await auth?.currentUser?.getIdToken()
-        callback({ token: token ?? '' })
+        callback({ token: token ?? '', avatar: avatar ?? '' })
       } catch {
-        callback({ token: '' })
+        callback({ token: '', avatar: '' })
       }
     },
   })
@@ -84,7 +84,10 @@ export type SocketChat = ReturnType<typeof crearSocketChat>
 export interface UsuarioPresente {
   uid: string
   username: string
+  iniciales?: string
+  avatar?: string
 }
+
 export type EstadoConexionChat = 'Conectado' | 'Reconectando…' | 'Sin conexión'
 
 /** Reingresa y recupera el historial en cada conexión, incluida una reconexión. */
@@ -103,8 +106,9 @@ export function conectarSalaChat(roomId: string, callbacks: {
    * la lista deja de ser fiable hasta el siguiente presence:update.
    */
   presentes?: (usuarios: UsuarioPresente[] | null) => void
+  avatar?: string
 }) {
-  const socket = crearSocketChat()
+  const socket = crearSocketChat(callbacks.avatar)
   let cerrado = false
   let version = 0
   let consulta: AbortController | null = null
@@ -116,22 +120,25 @@ export function conectarSalaChat(roomId: string, callbacks: {
   let falloDetectado = false
   let presentes: Map<string, string> | null = null
 
-  function presenciaActualizada(datos: { roomId: string; users: Array<{ uid: string; username: string }> }) {
+  function presenciaActualizada(datos: {
+    roomId: string
+    users: Array<{ uid: string; username: string; iniciales?: string; avatar?: string }>
+  }) {
     if (cerrado || datos?.roomId !== roomId || !Array.isArray(datos.users)) return
     const usuarios = datos.users.filter((usuario): usuario is UsuarioPresente =>
       typeof usuario?.uid === 'string' && usuario.uid !== '' && typeof usuario.username === 'string')
-    const actuales = new Map(usuarios.map((usuario) => [usuario.uid, usuario.username]))
+    const actuales = new Map(usuarios.map((usuario) => [usuario.uid, usuario]))
     if (presentes) {
       const propios = auth?.currentUser?.uid
-      for (const [uid, nombre] of actuales) {
-        if (uid !== propios && !presentes.has(uid)) callbacks.presencia?.(`${nombre} entró a la sala.`)
+      for (const [uid, usuario] of actuales) {
+        if (uid !== propios && !presentes.has(uid)) callbacks.presencia?.(`${usuario.username} entró a la sala.`)
       }
       for (const [uid, nombre] of presentes) {
         if (uid !== propios && !actuales.has(uid)) callbacks.presencia?.(`${nombre} salió de la sala.`)
       }
     }
-    presentes = actuales
-    callbacks.presentes?.([...actuales].map(([uid, username]) => ({ uid, username })))
+    presentes = new Map([...actuales].map(([uid, u]) => [uid, u.username]))
+    callbacks.presentes?.([...actuales.values()])
   }
 
   function ocultarHistorial() {
@@ -195,8 +202,14 @@ export function conectarSalaChat(roomId: string, callbacks: {
       programarReintento()
     }, 8000)
     try {
-      await confirmarEvento(socket, 'room:join', { roomId })
+      const union = await confirmarEvento<{
+        roomId?: string
+        users?: Array<{ uid: string; username: string; iniciales?: string; avatar?: string }>
+      }>(socket, 'room:join', { roomId, ...(callbacks.avatar ? { avatar: callbacks.avatar } : {}) })
       if (cerrado || intento !== version || !socket.connected) return
+      if (Array.isArray(union?.users)) {
+        presenciaActualizada({ roomId, users: union.users })
+      }
       if (socket.id) callbacks.unido?.(socket.id)
       // Solo mostrar recuperación tras recibir una confirmación real del servidor.
       callbacks.estado('Reconectando…')
@@ -361,4 +374,41 @@ export async function cargarHistorial(
     console.warn(`[chat] Se omitieron ${datos.length - mensajes.length} mensajes del historial con formato incorrecto.`)
   }
   return ordenarMensajes(mensajes)
+}
+
+export function observarPresenciaSalas(
+  roomIds: string[],
+  alActualizar: (mapa: Record<string, UsuarioPresente[]>) => void,
+): () => void {
+  if (roomIds.length === 0) return () => {}
+
+  let cerrado = false
+  let timer: number | undefined
+  const socket = crearSocketChat()
+
+  const consultar = () => {
+    if (cerrado || !socket.connected) return
+    confirmarEvento<Record<string, UsuarioPresente[]>>(socket, 'rooms:presence', { roomIds })
+      .then((datos) => {
+        if (!cerrado && datos) alActualizar(datos)
+      })
+      .catch(() => {
+        // Ignorar errores transitorios en la consulta de vista previa
+      })
+  }
+
+  socket.on('connect', () => {
+    consultar()
+    window.clearInterval(timer)
+    timer = window.setInterval(consultar, 4000)
+  })
+
+  socket.connect()
+
+  return () => {
+    cerrado = true
+    window.clearInterval(timer)
+    socket.removeAllListeners()
+    socket.disconnect()
+  }
 }

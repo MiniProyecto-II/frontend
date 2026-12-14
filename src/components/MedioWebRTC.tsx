@@ -49,11 +49,7 @@ function MedioWebRTC({ flujo, tipo, etiqueta, silenciado = false, espejo = false
       muted={silenciado}
       aria-label={etiqueta}
       data-medio={silenciado ? 'video-local' : 'video-remoto'}
-      className={`w-full bg-black ${
-        pantallaCompleta ? 'h-full rounded-none' : 'aspect-video rounded-xl'
-      } ${ajuste === 'cover' ? 'object-cover' : 'object-contain'} ${
-        espejo ? '-scale-x-100' : ''
-      }`}
+      className={`block h-full max-h-full w-full max-w-full ${ajuste === 'contain' ? 'object-contain' : 'object-cover'} ${espejo ? '-scale-x-100' : ''}`}
     />
   )
 }

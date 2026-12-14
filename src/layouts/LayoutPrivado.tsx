@@ -19,6 +19,13 @@ function obtenerTituloBarraMovil(pathname: string): string {
   return 'Salón de Estudio'
 }
 
+function esRutaSalaActiva(pathname: string): boolean {
+  if (!pathname.startsWith('/salas/')) return false
+  if (pathname === '/salas/crear' || pathname === '/salas/unirse') return false
+  if (pathname.endsWith('/editar') || pathname.endsWith('/eliminar')) return false
+  return true
+}
+
 // Las rutas privadas se protegen en routes/guardas.tsx (RutaPrivada)
 function LayoutPrivado() {
   useFocoAlNavegar()
@@ -27,6 +34,7 @@ function LayoutPrivado() {
   const botonAbrirRef = useRef<HTMLButtonElement>(null)
 
   const tituloBarra = obtenerTituloBarraMovil(pathname)
+  const enSalaActiva = esRutaSalaActiva(pathname)
 
   // Cerrar el menú móvil al cambiar de ruta
   useEffect(() => {
@@ -57,7 +65,7 @@ function LayoutPrivado() {
     <div className="flex min-h-screen flex-col md:flex-row">
       <SaltarAlContenido />
 
-      {/* Barra superior compacta solo para móvil (fiel a Figma) */}
+      {/* Barra superior compacta solo para móvil */}
       <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-borde bg-barra px-4 py-3 md:hidden">
         <button
           ref={botonAbrirRef}
@@ -87,7 +95,6 @@ function LayoutPrivado() {
       {/* Menú lateral desplegable (drawer) en móvil */}
       {menuAbierto && (
         <div className="fixed inset-0 z-40 flex md:hidden" role="dialog" aria-modal="true" aria-label="Menú principal">
-          {/* Fondo oscuro */}
           <button
             type="button"
             aria-label="Cerrar menú"
@@ -95,7 +102,6 @@ function LayoutPrivado() {
             className="fixed inset-0 bg-black/60 backdrop-blur-xs"
           />
 
-          {/* Panel lateral */}
           <aside
             id="menu-movil-privado"
             className="relative z-10 flex h-full w-72 max-w-[82vw] flex-col gap-6 overflow-y-auto border-r border-borde bg-barra px-4 py-5"
@@ -134,12 +140,18 @@ function LayoutPrivado() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <main id="contenido" tabIndex={-1} className="flex-1 outline-none">
-          <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-8 sm:py-14">
-            <Outlet />
-          </div>
+        <main id="contenido" tabIndex={-1} className="flex flex-1 flex-col outline-none">
+          {enSalaActiva ? (
+            <div className="flex w-full flex-1 flex-col p-3 sm:p-4 lg:h-dvh lg:overflow-hidden">
+              <Outlet />
+            </div>
+          ) : (
+            <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
+              <Outlet />
+            </div>
+          )}
         </main>
-        <PiePagina />
+        {!enSalaActiva && <PiePagina />}
       </div>
     </div>
   )
