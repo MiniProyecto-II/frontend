@@ -15,7 +15,8 @@ export const AVATARES: OpcionAvatar[] = [
 ]
 
 export function opcionAvatar(id: string | undefined): OpcionAvatar {
-  return AVATARES.find((a) => a.id === id) ?? AVATARES[0]
+  const idAvatar = id?.includes('/') ? id.split('/').pop() : id
+  return AVATARES.find((a) => a.id === idAvatar) ?? AVATARES[0]
 }
 
 const CLASES_TAMANO = { md: 'size-9 text-sm', lg: 'size-14 text-lg', xl: 'size-16 text-xl' } as const

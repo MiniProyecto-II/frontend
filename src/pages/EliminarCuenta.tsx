@@ -16,7 +16,6 @@ function EliminarCuenta() {
   const [error, setError] = useState<string | null>(null)
   const contenedorRef = useRef<HTMLDivElement>(null)
 
-  // WCAG 2.2 (S2-C09): cerrar/cancelar confirmación con la tecla Escape y atrapar foco en las acciones
   useEffect(() => {
     const manejarTeclado = (evento: KeyboardEvent) => {
       if (evento.key === 'Escape' && !eliminando) {
@@ -50,7 +49,6 @@ function EliminarCuenta() {
     setError(null)
     try {
       await eliminarCuenta()
-      // RutaPrivada redirige automáticamente a /ingreso con state: { cuentaEliminada: true }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No pudimos eliminar tu cuenta. Inténtalo de nuevo.')
       setEliminando(false)
@@ -58,53 +56,70 @@ function EliminarCuenta() {
   }
 
   return (
-    <section aria-labelledby="titulo-eliminar-cuenta" className="mx-auto flex w-full max-w-lg flex-col gap-6">
-      <h1
-        id="titulo-eliminar-cuenta"
-        tabIndex={-1}
-        className="text-3xl font-bold tracking-tight text-texto outline-none"
-      >
-        {TITULO}
-      </h1>
-
-      <div
-        ref={contenedorRef}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="subtitulo-confirmar-eliminacion"
-        aria-describedby="descripcion-eliminar-cuenta"
-        className="flex flex-col gap-5 rounded-2xl border border-borde bg-superficie p-6 sm:p-8"
-      >
-        <h2 id="subtitulo-confirmar-eliminacion" className="text-xl font-bold text-texto">
-          ¿Quieres eliminar tu cuenta?
-        </h2>
-
-        <div className="rounded-lg border border-error/40 bg-error-tenue px-4 py-3 text-sm text-error">
-          Eliminar tu cuenta es definitivo.
-        </div>
-
-        <p id="descripcion-eliminar-cuenta" className="text-sm leading-relaxed text-texto-suave">
-          Se eliminarán tu perfil y tus salas. El historial de salas ajenas conservará los mensajes como «Cuenta
-          eliminada». Tu nombre de usuario quedará disponible.
-        </p>
-
-        {error && <Alerta tipo="error">{error}</Alerta>}
-
-        <div className="mt-1 flex flex-col gap-3">
-          <Boton to="/perfil" variante="secundario">
-            Conservar mi cuenta
-          </Boton>
-
-          <Boton
-            variante="peligro"
-            cargando={eliminando}
-            onClick={() => {
-              void confirmarEliminacion()
-            }}
+    <section aria-labelledby="titulo-eliminar-cuenta" className="flex w-full flex-col gap-6">
+      <header className="flex flex-col justify-between gap-4 border-b border-borde pb-5 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-1.5">
+          <h1
+            id="titulo-eliminar-cuenta"
+            tabIndex={-1}
+            className="text-3xl font-bold tracking-tight text-texto outline-none"
           >
-            {eliminando ? 'Eliminando cuenta…' : 'Eliminar cuenta'}
-          </Boton>
+            {TITULO}
+          </h1>
+          <p className="text-texto-suave">Esta operación elimina permanentemente tu perfil y salas creadas.</p>
         </div>
+
+        <Boton to="/perfil" variante="secundario" ancho="auto">
+          Volver a Mi perfil
+        </Boton>
+      </header>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div
+          ref={contenedorRef}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="subtitulo-confirmar-eliminacion"
+          aria-describedby="descripcion-eliminar-cuenta"
+          className="flex flex-col gap-5 rounded-2xl border border-borde bg-superficie p-6 sm:p-8 lg:col-span-7"
+        >
+          <h2 id="subtitulo-confirmar-eliminacion" className="text-xl font-bold text-texto">
+            ¿Quieres eliminar tu cuenta?
+          </h2>
+
+          <div className="rounded-lg border border-error/40 bg-error-tenue px-4 py-3 text-sm text-error">
+            Eliminar tu cuenta es definitivo.
+          </div>
+
+          
+
+          {error && <Alerta tipo="error">{error}</Alerta>}
+
+          <div className="mt-1 flex flex-col gap-3 sm:flex-row">
+            <Boton to="/perfil" variante="secundario">
+              Conservar mi cuenta
+            </Boton>
+
+            <Boton
+              variante="peligro"
+              cargando={eliminando}
+              onClick={() => {
+                void confirmarEliminacion()
+              }}
+            >
+              {eliminando ? 'Eliminando cuenta…' : 'Eliminar cuenta'}
+            </Boton>
+          </div>
+        </div>
+
+        <aside className="flex flex-col justify-center gap-4 rounded-2xl border border-borde bg-superficie/70 p-6 sm:p-8 lg:col-span-5">
+          <h2 className="text-xl font-bold text-texto">¿Qué ocurre al confirmar?</h2>
+          <ul className="text-base leading-relaxed text-texto-suave">
+            <li>• Se cierran todas tus sesiones activas inmediatamente.</li>
+            <li>• Las salas donde eres anfitrión dejan de estar disponibles.</li>
+            <li>• Tus mensajes enviados en otros grupos permanecen anonimizados.</li>
+          </ul>
+        </aside>
       </div>
     </section>
   )

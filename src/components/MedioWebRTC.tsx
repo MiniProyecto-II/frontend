@@ -14,14 +14,13 @@ interface Props {
    * con bandas (pantalla compartida). Por defecto contain, como en TS-03.
    */
   ajuste?: 'contain' | 'cover'
-  pantallaCompleta?: boolean
 }
 
 /**
  * Muestra un MediaStream en un <video> o <audio>. Asigna srcObject al cambiar el flujo y lo vacía
  * al desmontarse (TS-03 · FE-02), para no retener pistas ya cerradas.
  */
-function MedioWebRTC({ flujo, tipo, etiqueta, silenciado = false, espejo = false, ajuste = 'contain', pantallaCompleta = false }: Props) {
+function MedioWebRTC({ flujo, tipo, etiqueta, silenciado = false, espejo = false, ajuste = 'contain'}: Props) {
   const ref = useRef<HTMLMediaElement | null>(null)
 
   useEffect(() => {
@@ -49,11 +48,7 @@ function MedioWebRTC({ flujo, tipo, etiqueta, silenciado = false, espejo = false
       muted={silenciado}
       aria-label={etiqueta}
       data-medio={silenciado ? 'video-local' : 'video-remoto'}
-      className={`w-full bg-black ${
-        pantallaCompleta ? 'h-full rounded-none' : 'aspect-video rounded-xl'
-      } ${ajuste === 'cover' ? 'object-cover' : 'object-contain'} ${
-        espejo ? '-scale-x-100' : ''
-      }`}
+      className={`block h-full max-h-full w-full max-w-full ${ajuste === 'contain' ? 'object-contain' : 'object-cover'} ${espejo ? '-scale-x-100' : ''}`}
     />
   )
 }

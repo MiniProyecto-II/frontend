@@ -1,6 +1,6 @@
 /** Iniciales a partir de un nombre completo: «Veronica Granados» → «VG». */
 export function inicialesDeNombre(nombre: string | null | undefined): string {
-  const partes = (nombre ?? '').trim().split(/\s+/).filter(Boolean)
+  const partes = (nombre ?? '').trim().split(/[\s._-]+/).filter(Boolean)
   if (partes.length === 0) return 'SE'
   const primera = partes[0].charAt(0)
   const ultima = partes.length > 1 ? partes[partes.length - 1].charAt(0) : ''

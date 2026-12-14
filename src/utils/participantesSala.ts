@@ -82,17 +82,27 @@ function estadoConexion(pares: ParVista[]): EstadoConexionParticipante {
 
 export function construirParticipantes({ propio, presentes, pares, perfiles }: EntradaParticipantes): ParticipanteVista[] {
   // Orden: el de presence:update (orden de llegada en el servidor) y después quien solo esté en la malla.
-  const orden: Array<{ uid: string; nombre: string }> = []
+  const orden: Array<{ uid: string; nombre: string; iniciales?: string; avatar?: string }> = []
   const vistos = new Set<string>([propio.uid])
   for (const usuario of presentes ?? []) {
     if (vistos.has(usuario.uid)) continue
     vistos.add(usuario.uid)
-    orden.push({ uid: usuario.uid, nombre: usuario.username })
+    orden.push({
+      uid: usuario.uid,
+      nombre: usuario.username,
+      iniciales: usuario.iniciales,
+      avatar: usuario.avatar,
+    })
   }
   for (const par of pares) {
     if (!par.userId || vistos.has(par.userId)) continue
     vistos.add(par.userId)
-    orden.push({ uid: par.userId, nombre: par.userName })
+    orden.push({
+      uid: par.userId,
+      nombre: par.userName,
+      iniciales: perfiles.find((p) => p.uid === par.userId)?.iniciales,
+      avatar: perfiles.find((p) => p.uid === par.userId)?.avatar,
+    })
   }
 
   const paresPorUid = new Map<string, ParVista[]>()
@@ -117,7 +127,7 @@ export function construirParticipantes({ propio, presentes, pares, perfiles }: E
     conexion: 'propio',
   }
 
-  const otros = orden.map(({ uid, nombre }): ParticipanteVista => {
+  const otros = orden.map(({ uid, nombre, iniciales, avatar }): ParticipanteVista => {
     const suyos = paresPorUid.get(uid) ?? []
     const perfil = perfilPorUid.get(uid)
     const media = combinarMedios(suyos)
@@ -125,8 +135,8 @@ export function construirParticipantes({ propio, presentes, pares, perfiles }: E
     return {
       uid,
       nombre: nombreVisible,
-      iniciales: perfil?.iniciales || inicialesDeNombre(nombreVisible),
-      avatar: perfil?.avatar,
+      iniciales: iniciales || perfil?.iniciales || inicialesDeNombre(nombreVisible),
+      avatar: avatar || perfil?.avatar,
       propio: false,
       media,
       camara: suyos.find((par) => par.media.video && par.flujos.camara)?.flujos.camara ?? null,
