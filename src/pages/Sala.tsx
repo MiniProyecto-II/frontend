@@ -503,7 +503,6 @@ function Sala() {
             <CuadriculaParticipantes
               participantes={participantes}
               idSala={sala.id}
-              onDetenerPantalla={() => void medios.alternarPantalla()}
               onVerTodosParticipantes={() => seleccionarPestanaLateral('participantes')}
             />
 

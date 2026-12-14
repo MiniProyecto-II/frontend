@@ -8,13 +8,11 @@ interface Props {
   participantes: ParticipanteVista[]
   /** ID de la sala, para la tarjeta «Esperando a tu grupo» cuando estás solo. */
   idSala: string
-  /** Callback para detener la presentación propia desde la barra superior (S5-C02). */
-  onDetenerPantalla?: () => void
   /** Abre la pestaña de Participantes al pulsar la tarjeta «+N más». */
   onVerTodosParticipantes?: () => void
 }
 
-function CuadriculaParticipantes({ participantes, idSala, onDetenerPantalla, onVerTodosParticipantes }: Props) {
+function CuadriculaParticipantes({ participantes, idSala, onVerTodosParticipantes }: Props) {
   const solo = participantes.length <= 1
   const contenedorPantallaRef = useRef<HTMLDivElement | null>(null)
   const [enPantallaCompleta, setEnPantallaCompleta] = useState(false)
@@ -103,7 +101,6 @@ function CuadriculaParticipantes({ participantes, idSala, onDetenerPantalla, onV
                   etiqueta={presentador.propio ? 'Tu pantalla compartida' : `Pantalla compartida de ${presentador.nombre}`}
                   silenciado={presentador.propio}
                   ajuste="contain"
-                  pantallaCompleta={enPantallaCompleta}
                 />
               </div>
             ) : (

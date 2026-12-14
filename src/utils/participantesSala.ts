@@ -3,7 +3,6 @@ import type { UsuarioPresente } from '../services/chatServices'
 import type { ParVista } from '../services/mallaWebRTC'
 import { MEDIOS_APAGADOS, type EstadoMedios } from '../services/webrtcSenal'
 import { inicialesDeNombre } from './nombres'
-import AvatarIniciales from '../components/AvatarIniciales'
 
 /**
  * Modelo de la cuadrícula de la sala (US-09). Función pura: no abre sockets ni guarda estado.
