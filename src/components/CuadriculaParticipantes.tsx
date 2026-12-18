@@ -8,11 +8,16 @@ interface Props {
   participantes: ParticipanteVista[]
   /** ID de la sala, para la tarjeta «Esperando a tu grupo» cuando estás solo. */
   idSala: string
+  /** Indica si el ID acaba de ser copiado al portapapeles. */
+  idCopiado?: boolean
+  /** Función para copiar el ID de la sala. */
+  onCopiarId?: () => void
   /** Abre la pestaña de Participantes al pulsar la tarjeta «+N más». */
   onVerTodosParticipantes?: () => void
 }
 
-function CuadriculaParticipantes({ participantes, idSala, onVerTodosParticipantes }: Props) {
+function CuadriculaParticipantes({ participantes, idSala, idCopiado = false,
+  onCopiarId, onVerTodosParticipantes }: Props) {
   const solo = participantes.length <= 1
   const contenedorPantallaRef = useRef<HTMLDivElement | null>(null)
   const [enPantallaCompleta, setEnPantallaCompleta] = useState(false)
@@ -199,12 +204,47 @@ function CuadriculaParticipantes({ participantes, idSala, onVerTodosParticipante
 
         {solo && !presentador && (
           <li className="min-h-0 min-w-0">
-            <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-borde bg-superficie p-4 text-center">
-              <p className="font-semibold text-texto">Esperando a tu grupo</p>
-              <p className="max-w-xs text-xs leading-relaxed text-texto-suave">
-                Comparte el ID <span className="font-mono font-semibold break-all text-texto">{idSala}</span> para que tus
-                compañeros se unan.
-              </p>
+            <div className="flex h-full min-h-40 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-borde bg-superficie p-4 text-center">
+              <div className="flex flex-col gap-1">
+                <p className="font-semibold text-texto">Esperando a tu grupo</p>
+                <p className="max-w-xs text-xs leading-relaxed text-texto-suave">
+                  Comparte este ID para que tus compañeros se unan:
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-borde bg-barra px-3 py-2">
+                <span className="font-mono text-xs font-semibold break-all text-texto select-all sm:text-sm">
+                  {idSala}
+                </span>
+                {onCopiarId && (
+                  <button
+                    type="button"
+                    onClick={onCopiarId}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento ${
+                      idCopiado
+                        ? 'bg-exito/20 text-exito'
+                        : 'bg-primario text-white hover:bg-primario-hover'
+                    }`}
+                  >
+                    {idCopiado ? (
+                      <>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                          <path d="M20 6 9 17l-5-5" />
+                        </svg>
+                        <span>¡ID copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                          <rect x="9" y="9" width="13" height="13" rx="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                        <span>Copiar ID</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
           </li>
         )}

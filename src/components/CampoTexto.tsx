@@ -36,7 +36,7 @@ function CampoTexto({
   const descritoPor = [ayuda ? idAyuda : null, error ? idError : null].filter(Boolean).join(' ') || undefined
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs font-semibold tracking-wider text-texto-suave uppercase">
         {etiqueta}
       </label>
@@ -53,7 +53,7 @@ function CampoTexto({
         autoCapitalize="none"
         aria-invalid={error ? true : undefined}
         aria-describedby={descritoPor}
-        className={`min-h-12 w-full rounded-lg border bg-barra px-4 text-texto transition-colors duration-150 placeholder:text-texto-suave/70 ${
+        className={`min-h-10 w-full rounded-lg border bg-barra px-3.5 text-texto transition-colors duration-150 placeholder:text-texto-suave/70 ${
           error ? 'border-error' : 'border-borde hover:border-texto-suave'
         }`}
       />

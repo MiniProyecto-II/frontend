@@ -8,7 +8,7 @@ function PiePagina() {
         <NavLink
           to="/accesibilidad"
           end
-          className="inline-flex min-h-12 items-center rounded-lg underline-offset-4 hover:text-texto hover:underline aria-[current=page]:text-texto aria-[current=page]:underline"
+          className="inline-flex min-h-8 items-center rounded-lg underline-offset-4 hover:text-texto hover:underline aria-[current=page]:text-texto aria-[current=page]:underline"
         >
           Accesibilidad
         </NavLink>

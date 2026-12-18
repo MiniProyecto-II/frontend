@@ -400,17 +400,38 @@ function Sala() {
             <span className="hidden font-normal text-texto-suave sm:inline"> · Grupo de estudio</span>
           </h1>
 
-          <div className="flex items-center gap-2 text-xs text-texto-suave">
-            <span className="hidden sm:inline">
-              ID: <strong className="font-mono text-texto">{sala.id}</strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => void copiarId()}
-              className="cursor-pointer rounded-lg border border-borde bg-superficie px-2.5 py-1 font-semibold text-texto transition-colors hover:bg-secundario"
-            >
-              {idCopiado ? 'ID copiado ✓' : 'Copiar ID'}
-            </button>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="inline-flex items-center gap-2 rounded-lg border border-borde bg-barra px-2.5 py-1">
+              <span className="hidden text-texto-suave sm:inline">ID:</span>
+              <strong className="font-mono text-texto select-all">{sala.id}</strong>
+              <button
+                type="button"
+                onClick={() => void copiarId()}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 font-semibold transition-colors ${
+                  idCopiado
+                    ? 'bg-exito/20 text-exito'
+                    : 'bg-superficie text-texto hover:bg-primario hover:text-white'
+                }`}
+              >
+                {idCopiado ? (
+                  <>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                    <span>¡Copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <span>Copiar ID</span>
+                  </>
+                )}
+              </button>
+            </div>
+
             {esAnfitrion && (
               <span className="rounded-full bg-acento/20 px-2.5 py-0.5 font-semibold text-acento">
                 Anfitrión
@@ -503,6 +524,8 @@ function Sala() {
             <CuadriculaParticipantes
               participantes={participantes}
               idSala={sala.id}
+              idCopiado={idCopiado}
+              onCopiarId={() => void copiarId()}
               onVerTodosParticipantes={() => seleccionarPestanaLateral('participantes')}
             />
 
