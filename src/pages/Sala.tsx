@@ -561,7 +561,8 @@ function Sala() {
                 onClick={() => alPulsarMedio('audio')}
                 aria-pressed={microfonoActivo}
                 aria-busy={medios.permisos.audio === 'pidiendo' || undefined}
-                aria-label={microfonoActivo ? 'Micrófono encendido. Pulsar para silenciar' : 'Micrófono apagado. Pulsar para activar'}
+                // WCAG 2.5.3: el nombre accesible empieza con el texto visible del botón.
+                aria-label={microfonoActivo ? 'Silenciar mic. (micrófono encendido)' : 'Activar mic. (micrófono apagado)'}
                 title={microfonoActivo ? 'Silenciar micrófono' : 'Activar micrófono'}
                 className={`inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento xl:text-sm ${
                   microfonoActivo
@@ -584,7 +585,8 @@ function Sala() {
                 onClick={() => alPulsarMedio('camara')}
                 aria-pressed={camaraActiva}
                 aria-busy={medios.permisos.camara === 'pidiendo' || undefined}
-                aria-label={camaraActiva ? 'Cámara encendida. Pulsar para apagar' : 'Cámara apagada. Pulsar para encender'}
+                // WCAG 2.5.3: el nombre accesible empieza con el texto visible del botón.
+                aria-label={camaraActiva ? 'Apagar cámara (cámara encendida)' : 'Encender cámara (cámara apagada)'}
                 title={camaraActiva ? 'Apagar cámara' : 'Encender cámara'}
                 className={`inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento xl:text-sm ${
                   camaraActiva

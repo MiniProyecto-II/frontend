@@ -54,7 +54,7 @@ function CampoTexto({
         aria-invalid={error ? true : undefined}
         aria-describedby={descritoPor}
         className={`min-h-10 w-full rounded-lg border bg-barra px-3.5 text-texto transition-colors duration-150 placeholder:text-texto-suave/70 ${
-          error ? 'border-error' : 'border-borde hover:border-texto-suave'
+          error ? 'border-error' : 'border-borde-control hover:border-texto-suave'
         }`}
       />
       {ayuda && (

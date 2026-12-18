@@ -367,7 +367,7 @@ export default function Chat({
             aria-describedby="ayuda-chat"
             rows={1}
             placeholder="Escribe a tu grupo…"
-            className="min-h-11 max-h-28 flex-1 resize-none rounded-xl border border-borde bg-superficie px-3.5 py-2.5 text-sm text-texto placeholder:text-texto-suave focus:border-acento"
+            className="min-h-11 max-h-28 flex-1 resize-none rounded-xl border border-borde-control bg-superficie px-3.5 py-2.5 text-sm text-texto placeholder:text-texto-suave focus:border-acento"
           />
 
           <button
