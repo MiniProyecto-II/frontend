@@ -11,11 +11,11 @@ function LayoutAuth() {
   return (
     <div className="flex min-h-screen flex-col">
       <SaltarAlContenido />
-      <header className="mx-auto w-full max-w-6xl px-4 py-4">
+      <header className="mx-auto w-full max-w-6xl px-4 py-3">
         <Logo />
       </header>
-      <main id="contenido" tabIndex={-1} className="flex-1 outline-none">
-        <div className="mx-auto grid w-full max-w-6xl items-start gap-12 px-4 py-6 sm:py-10 lg:grid-cols-2 lg:gap-16">
+      <main id="contenido" tabIndex={-1} className="flex flex-1 items-center outline-none">
+        <div className="mx-auto grid w-full max-w-6xl items-center gap-8 px-4 py-2 sm:py-4 lg:grid-cols-2 lg:gap-16">
           <HeroAuth />
           <div className="mx-auto w-full max-w-xl lg:max-w-none">
             <Outlet />
